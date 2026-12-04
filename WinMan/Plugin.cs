@@ -37,7 +37,7 @@ internal sealed class WindowManagerModule
     private string? orderDragGroupId;
 
     public WindowManagerModule(IDalamudPluginInterface pluginInterface, ICommandManager commandManager,
-        IPluginLog pluginLog, IFramework pluginFramework, IClientState pluginClientState,
+        IPluginLog pluginLog, IFramework pluginFramework, IClientState pluginClientState, IGameInteropProvider interop,
         Action<InstallerIconRepair>? drawMaintenance = null)
     {
         pi = pluginInterface;
@@ -53,7 +53,7 @@ internal sealed class WindowManagerModule
         open = !config.Groups.Any(group => group.Members.Exists(member =>
             !member.RestoreOnStartup && RestoreMatch.WindowKey(member.NativeName).SequenceEqual(RestoreMatch.WindowKey(SettingsWindowName))));
         installerIcons = new InstallerIconRepair(pi, log);
-        try { manager = new DockManager(pi, config, Save, log); }
+        try { manager = new DockManager(pi, config, Save, log, interop); }
         catch (Exception ex) { error = ex.Message; log.Error(ex, "多屏窗口管理未启用。"); }
         // 启动闸门：只有「插件加载时游戏还没登录」（正常启动游戏）才启用「等齐再一起显示」。
         // 游戏中用插件管理器重新启用插件时不启用，保持原来的即时显示，避免无故空白几秒。

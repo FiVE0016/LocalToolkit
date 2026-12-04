@@ -18,6 +18,8 @@ internal sealed unsafe class DockManager
     private readonly IPluginLog log;
     private readonly IDalamudPluginInterface? pi;
     private readonly IRenderDispatcher dispatcher;
+    private readonly WindowCloseBridge? windowClose;
+    private readonly BossRadarTabTitle? bossRadarTitle;
     private readonly ImGuiContextHookCallback beforeCallback;
     private readonly ImGuiContextHookCallback afterCallback;
     private readonly ImGuiContextHookCallback endCallback;
@@ -85,10 +87,13 @@ internal sealed unsafe class DockManager
     public int SuppressedResizeRequests => resizeGuard.SuppressedRequests;
     public string ResizeTraceStatus => resizeTrace.Status;
 
-    public DockManager(IDalamudPluginInterface pi, Configuration configuration, Action saveConfig, IPluginLog pluginLog)
+    public DockManager(IDalamudPluginInterface pi, Configuration configuration, Action saveConfig, IPluginLog pluginLog,
+        IGameInteropProvider interop)
         : this(configuration, saveConfig, pluginLog, new RenderDispatcher(pi), Path.Combine(pi.GetPluginConfigDirectory(), "diagnostics"))
     {
         this.pi = pi;
+        windowClose = new WindowCloseBridge(interop, pluginLog);
+        bossRadarTitle = new BossRadarTabTitle(pi);
     }
 
     internal DockManager(Configuration configuration, Action saveConfig, IPluginLog pluginLog, IRenderDispatcher renderDispatcher, string? diagnosticsDirectory = null)
@@ -130,6 +135,8 @@ internal sealed unsafe class DockManager
         beforeHook = ImGuiP.AddContextHook(context, ref before);
         afterHook = ImGuiP.AddContextHook(context, ref after);
         endHook = ImGuiP.AddContextHook(context, ref end);
+        windowClose?.Initialize(contextAddress);
+        if (windowClose?.Ready == true) log.Information("多屏窗口管理的成员关闭按钮已就绪。");
         log.Information("多屏窗口管理已准备：Dalamud 15.0.3.8 / ImGui 1.88；未修改框架文件。");
     }
 
@@ -406,7 +413,9 @@ internal sealed unsafe class DockManager
             foreach (var member in group.Members)
             {
                 var window = ResolveWindow(member);
-                changed |= member.ObserveRender(WasRecentlyRendered(window, frame));
+                if (!member.ObserveRender(WasRecentlyRendered(window, frame))) continue;
+                changed = true;
+                if (member.RestoreOnStartup) group.SelectedMemberId = member.WindowId;
             }
         }
         return changed;
@@ -624,22 +633,38 @@ internal sealed unsafe class DockManager
         var members = group.Members.ToArray();
         var rects = new List<TabRect>(members.Length);
         var memberIndexes = new List<int>(members.Length);
+        var style = ImGui.GetStyle();
+        var rowWidth = ImGui.GetContentRegionAvail().X;
+        var rowRight = ImGui.GetCursorScreenPos().X + rowWidth;
+        var closeSize = ImGui.GetFrameHeight();
+        const float closeGap = 1f;
         var first = true;
+        var lastRight = rowRight;
         for (var i = 0; i < members.Length; i++)
         {
             var member = members[i];
             var window = ResolveWindow(member);
             if (window.Handle == null || !member.RestoreOnStartup) continue;
-            var caption = MemberTitle(member);
+            var tooltip = MemberTitle(member);
+            var caption = tooltip;
             if (member.NativeName.EndsWith(AiWindowId, StringComparison.OrdinalIgnoreCase))
                 caption = ResolveAiTabCaption(member.NativeName, caption) + AiWindowId;
-            if (!first) ImGui.SameLine();
+            else if (bossRadarTitle != null && member.NativeName.EndsWith(BossRadarTabTitle.WindowId, StringComparison.Ordinal))
+            {
+                tooltip = bossRadarTitle.Resolve(tooltip);
+                caption = tooltip + BossRadarTabTitle.WindowId;
+            }
+            var canClose = windowClose?.Ready == true && window.HasCloseButton &&
+                           (window.Flags & ImGuiWindowFlags.NoTitleBar) == 0;
+            var closeWidth = canClose ? closeSize + closeGap : 0f;
+            var preferredWidth = MathF.Ceiling(ImGui.CalcTextSize(caption, hideTextAfterDoubleHash: true).X + 2 * style.FramePadding.X);
+            var labelWidth = Math.Clamp(preferredWidth, 1f, Math.Max(1f, rowWidth - closeWidth));
+            if (!first && lastRight + style.ItemSpacing.X + labelWidth + closeWidth <= rowRight) ImGui.SameLine();
             first = false;
             var selected = group.SelectedMemberId == member.WindowId;
             if (selected) ImGui.PushStyleColor(ImGuiCol.Button, new Vector4(0.26f, 0.59f, 0.98f, 1f));
             ImGui.PushID(unchecked((int)member.WindowId));
-            var selectedTab = ImGui.Button(caption);
-            ImGui.PopID();
+            var selectedTab = ImGui.Button(caption, new Vector2(labelWidth, 0f));
             if (selectedTab)
             {
                 group.SelectedMemberId = member.WindowId;
@@ -649,6 +674,22 @@ internal sealed unsafe class DockManager
             var rectMax = ImGui.GetItemRectMax();
             rects.Add(new TabRect(rectMin.X, rectMin.Y, rectMax.X, rectMax.Y));
             memberIndexes.Add(i);
+            var clippedLabelHovered = labelWidth < preferredWidth && ImGui.IsItemHovered();
+            lastRight = rectMax.X;
+            if (canClose)
+            {
+                ImGui.SameLine(0f, closeGap);
+                if (ImGui.Button("×##CloseWindow", new Vector2(closeSize, closeSize))) windowClose!.Request(window);
+                lastRight = ImGui.GetItemRectMax().X;
+                if (ImGui.IsItemHovered()) ImGui.SetTooltip("关闭窗口");
+            }
+            if (clippedLabelHovered)
+            {
+                ImGui.BeginTooltip();
+                ImGui.TextUnformatted(tooltip);
+                ImGui.EndTooltip();
+            }
+            ImGui.PopID();
             if (selected) ImGui.PopStyleColor();
         }
 
@@ -704,6 +745,7 @@ internal sealed unsafe class DockManager
             group.SelectedMemberId = member.WindowId;
             return;
         }
+        group.SelectedMemberId = 0;
     }
 
     /// <summary>
@@ -1440,7 +1482,13 @@ internal sealed unsafe class DockManager
     {
         Error = "窗口管理已停止：" + ex.Message;
         log.Error(ex, "多屏窗口管理回调停止，正在恢复组合。");
-        try { foreach (var group in config.Groups.ToArray()) ReleaseNow(group, false); RestoreIo(); resizeTrace.Dispose(); }
+        try
+        {
+            windowClose?.Dispose();
+            foreach (var group in config.Groups.ToArray()) ReleaseNow(group, false);
+            RestoreIo();
+            resizeTrace.Dispose();
+        }
         catch (Exception cleanup) { log.Error(cleanup, "恢复窗口组合失败，请停用插件并重新打开相关窗口。"); }
     }
 
@@ -1451,6 +1499,7 @@ internal sealed unsafe class DockManager
         if (beforeHook == 0 && afterHook == 0 && endHook == 0) return;
         _ = dispatcher.Run(() =>
         {
+            windowClose?.Dispose();
             var context = ImGui.GetCurrentContext();
             if ((nint)context.Handle != contextAddress) return;
             if (beforeHook != 0) ImGuiP.RemoveContextHook(context, beforeHook);

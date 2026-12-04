@@ -47,6 +47,8 @@ public sealed unsafe class MonitorModule : IDisposable
     private long events;
     private string lastEvent = "none";
     private long nextMoveSample;
+    internal Action<uint, ulong>? TankDamage { get; init; }
+    internal Func<bool>? ObserveTankDamage { get; init; }
 
     private delegate void ReceiveActionEffectDelegate(
         uint casterEntityId,
@@ -178,10 +180,32 @@ public sealed unsafe class MonitorModule : IDisposable
         ActionEffectHandler.Header* header, ActionEffectHandler.TargetEffects* effects, GameObjectId* targetEntityIds)
     {
         hook!.Original(casterEntityId, casterPtr, targetPos, header, effects, targetEntityIds);
+        if (ObserveTankDamage?.Invoke() == true)
+        {
+            try { RecordTankDamage(header, effects, targetEntityIds, casterEntityId); }
+            catch (Exception ex) { log.Debug(ex, "LocalToolkit: 读取坦克仇恨观察数据失败"); }
+        }
         if (enabled)
         {
             try { Record(header, effects, targetEntityIds, casterEntityId); }
             catch (Exception ex) { log.Warning(ex, "LocalToolkit: 记录失败"); }
+        }
+    }
+
+    private void RecordTankDamage(ActionEffectHandler.Header* header, ActionEffectHandler.TargetEffects* effects,
+        GameObjectId* targetsHit, uint caster)
+    {
+        if (header == null || effects == null || targetsHit == null || header->ActionType != ActionTypeAction)
+            return;
+        for (var index = 0; index < Math.Min((int)header->NumTargets, 32); ++index)
+        {
+            foreach (var effect in effects[index].Effects)
+            {
+                if (effect.Type != EffectTypeDamage)
+                    continue;
+                TankDamage?.Invoke(caster, targetsHit[index].Id);
+                break;
+            }
         }
     }
 

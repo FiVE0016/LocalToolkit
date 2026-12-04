@@ -42,7 +42,7 @@ internal sealed class TabDragController
     {
         if (!Active || rects.Count == 0) return;
         var hit = HitTest(x, y, rects);
-        TargetIndex = hit != None ? hit : Nearest(x, rects);
+        TargetIndex = hit != None ? hit : Nearest(x, y, rects);
     }
 
     /// <summary>松手。返回需要提交的移动；不需要移动时返回 (None, None)。调用后状态复位。</summary>
@@ -73,14 +73,16 @@ internal sealed class TabDragController
         return None;
     }
 
-    /// <summary>按标签中心线的水平距离找最近的标签，用于鼠标拖出标签行时仍能确定落点。</summary>
-    public static int Nearest(float x, IReadOnlyList<TabRect> rects)
+    /// <summary>按标签中心找最近的落点，支持多行标签。</summary>
+    private static int Nearest(float x, float y, IReadOnlyList<TabRect> rects)
     {
         var best = None;
         var bestDistance = float.MaxValue;
         for (var i = 0; i < rects.Count; i++)
         {
-            var distance = Math.Abs(rects[i].CenterX - x);
+            var dx = rects[i].CenterX - x;
+            var dy = rects[i].CenterY - y;
+            var distance = dx * dx + dy * dy;
             if (distance < bestDistance)
             {
                 bestDistance = distance;

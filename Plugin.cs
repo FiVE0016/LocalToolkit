@@ -2,6 +2,7 @@ using Dalamud.Game.Command;
 using Dalamud.Game.Gui;
 using Dalamud.Plugin;
 using Dalamud.Plugin.Services;
+using LocalToolkit.MovementCast;
 using LocalToolkit.WinMan;
 
 namespace LocalToolkit;
@@ -14,6 +15,11 @@ public sealed class Plugin : IDalamudPlugin
     private readonly SquadronHide? squadron;
     private readonly WindowManagerModule? windowManager;
     private readonly IconFixModule? iconFix;
+    private readonly TargetPriorityModule? targetPriority;
+    private readonly WrathTankTargetAdapter? wrathTankTarget;
+    private readonly CombatApproach? combatApproach;
+    private readonly SheathedAutomationModule? sheathedAutomation;
+    private readonly MovementCastModule? movementCast;
     private readonly bool ppmonCommand;
     private readonly bool repoautoCommand;
     private readonly bool iconfixCommand;
@@ -21,13 +27,73 @@ public sealed class Plugin : IDalamudPlugin
     public Plugin(IDalamudPluginInterface pi, IGameInteropProvider interop,
         IObjectTable objects, ITargetManager targets, IDataManager data,
         ICommandManager commands, IChatGui chat, IPluginLog log, IFramework framework,
-        IAddonLifecycle lifecycle, IGameGui gameGui, IClientState clientState, ICondition condition)
+        IAddonLifecycle lifecycle, IGameGui gameGui, IClientState clientState, ICondition condition, ISigScanner scanner,
+        IGameConfig gameConfig)
     {
         this.commands = commands;
         var preferences = new ToolboxPreferences(LoadPreferences(pi, log), pi.SavePluginConfig);
+        var incomingAutoTarget = new IncomingAutoTargetModule(gameConfig, framework, clientState, log);
         try
         {
-            monitor = new MonitorModule(pi, interop, objects, targets, data, chat, log, framework, condition);
+            sheathedAutomation = new SheathedAutomationModule(pi, preferences, framework, clientState, condition, objects, log);
+        }
+        catch (Exception ex)
+        {
+            log.Warning(ex, "LocalToolkit: 收刀暂停启动失败");
+        }
+        try
+        {
+            movementCast = new MovementCastModule(pi, preferences, interop, framework, clientState, condition,
+                objects, commands, chat, log, targets, data);
+        }
+        catch (Exception ex)
+        {
+            log.Warning(ex, "LocalToolkit: 移动与咏唱协调启动失败");
+        }
+        try
+        {
+            targetPriority = new TargetPriorityModule(pi, preferences, interop, commands, framework, clientState,
+                condition, objects, targets, data, chat, log, lifecycle, scanner, () => sheathedAutomation?.IsPaused() == true,
+                () => movementCast?.Enabled == true, action => movementCast?.ShouldDelayBossAction(action) == true,
+                () => wrathTankTarget?.CombatAssistanceEnabled == true,
+                (locked, candidates) => wrathTankTarget?.ShouldPauseBossCombat(locked, candidates) == true,
+                (action, target, candidates) => wrathTankTarget?.RouteBossCombat(action, target, candidates) ?? target,
+                (action, target) => wrathTankTarget?.AllowFinalWrathAttack(action, target) != false);
+        }
+        catch (Exception ex)
+        {
+            log.Warning(ex, "LocalToolkit: 手动目标优先启动失败");
+        }
+        try
+        {
+            wrathTankTarget = new WrathTankTargetAdapter(pi, preferences, framework, clientState, condition, objects,
+                data, log, () => targetPriority?.HasProtectedTarget() == true, () => sheathedAutomation?.IsPaused() == true,
+                targets, () => targetPriority?.ManualCombatLock() ?? 0, () => targetPriority?.HasBorrowedTarget() == true,
+                (action, target) => combatApproach?.Request(action, target),
+                target => combatApproach?.PreferReachableTarget(target));
+        }
+        catch (Exception ex)
+        {
+            log.Warning(ex, "LocalToolkit: 战斗选敌启动失败");
+        }
+        try
+        {
+            combatApproach = new CombatApproach(pi, framework, clientState, condition, objects, log,
+                () => preferences.Current.ApproachBlockedTarget, () => sheathedAutomation?.CanApproachCombat() == true,
+                enemy => wrathTankTarget?.IsInvincible(enemy) == true,
+                enemy => wrathTankTarget?.IsSightBlocked(enemy) == true);
+        }
+        catch (Exception ex)
+        {
+            log.Warning(ex, "LocalToolkit: 视线受阻时的自动接近功能启动失败");
+        }
+        try
+        {
+            monitor = new MonitorModule(pi, interop, objects, targets, data, chat, log, framework, condition)
+            {
+                ObserveTankDamage = () => wrathTankTarget?.Enabled == true,
+                TankDamage = (caster, enemy) => wrathTankTarget?.ObserveDamage(caster, enemy),
+            };
             ppmonCommand = commands.AddHandler("/ppmon", new CommandInfo(monitor.OnCommand)
             {
                 HelpMessage = "LocalToolkit 身位诊断：on/off/clear/status",
@@ -84,8 +150,9 @@ public sealed class Plugin : IDalamudPlugin
 
         try
         {
-            windowManager = new WindowManagerModule(pi, commands, log, framework, clientState,
-                installerIcons => MaintenancePanel.Draw(retry, iconFix, squadron, installerIcons));
+            windowManager = new WindowManagerModule(pi, commands, log, framework, clientState, interop,
+                installerIcons => MaintenancePanel.Draw(retry, iconFix, squadron, installerIcons, targetPriority, sheathedAutomation,
+                    incomingAutoTarget, movementCast, wrathTankTarget));
         }
         catch (Exception ex)
         {
@@ -118,6 +185,11 @@ public sealed class Plugin : IDalamudPlugin
         if (iconfixCommand)
             commands.RemoveHandler("/iconfix");
         windowManager?.Dispose();
+        combatApproach?.Dispose();
+        wrathTankTarget?.Dispose();
+        targetPriority?.Dispose();
+        movementCast?.Dispose();
+        sheathedAutomation?.Dispose();
         iconFix?.Dispose();
         squadron?.Dispose();
         retry?.Dispose();
