@@ -14,7 +14,8 @@ internal sealed class AutoDutyTargetPriorityAdapter(IDalamudPluginInterface pi, 
     private const uint Wamoura = 2702;
     private const int TargetIndex = 19;
     private static readonly Guid[] SupportedAutoDuty =
-        [new("535409d9-5f4b-460e-8aff-aec383c4a082"), new("d63b06c6-1116-4187-baac-803cb91fb99d")];
+        [new("535409d9-5f4b-460e-8aff-aec383c4a082"), new("d63b06c6-1116-4187-baac-803cb91fb99d"),
+         new("7eee2b75-5232-402d-b9e3-8211c040f041")];
     private static AutoDutyTargetPriorityAdapter? current;
 
     private readonly IObjectTable objectTable = objects;
@@ -48,7 +49,7 @@ internal sealed class AutoDutyTargetPriorityAdapter(IDalamudPluginInterface pi, 
             {
                 if (assembly.GetName().Name != "AutoDuty" || pi.GetPlugin(assembly) is not { IsLoaded: true })
                     continue;
-                if (!SupportedAutoDuty.Contains(assembly.ManifestModule.ModuleVersionId))
+                if (!Supports(assembly))
                     return "当前 AutoDuty 版本尚未验证腐坏遗迹开怪步骤。";
 
                 var candidate = new Binding(assembly);
@@ -73,6 +74,9 @@ internal sealed class AutoDutyTargetPriorityAdapter(IDalamudPluginInterface pi, 
         selectedStep = null;
         selectedTarget = 0;
     }
+
+    internal static bool Supports(Assembly assembly) => assembly.GetName().Name == "AutoDuty" &&
+        SupportedAutoDuty.Contains(assembly.ManifestModule.ModuleVersionId);
 
     private static bool CaptureRouteTarget(object __instance, ref bool __result)
     {

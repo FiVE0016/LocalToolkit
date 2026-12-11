@@ -31,6 +31,8 @@ internal sealed partial class WrathTankTargetAdapter
         var area = helper.GetMethod("ExecuteAoE", BindingFlags.Static | BindingFlags.Public)!;
         var controller = wrath.GetType(AutoRotationControllerName, throwOnError: true)!;
         var run = controller.GetMethod("Run", BindingFlags.Static | BindingFlags.NonPublic, Type.EmptyTypes)!;
+        var process = controller.GetMethod("ProcessAutoActions", BindingFlags.Static | BindingFlags.NonPublic,
+            [typeof(uint).MakeByRefType(), typeof(bool), typeof(bool)])!;
         var query = controller.GetNestedType("DPSTargeting", BindingFlags.Public)!
             .GetMethod("Query", BindingFlags.Static | BindingFlags.NonPublic, [typeof(IBattleChara)])!;
         ValidateMethod(single, 965, 1, 3, 6, 4, typeof(bool));
@@ -39,8 +41,11 @@ internal sealed partial class WrathTankTargetAdapter
             throw UnexpectedTankTargetInstructions(run);
         if (query.ReturnType != typeof(bool) || query.GetMethodBody()?.GetILAsByteArray()?.Length != 245)
             throw UnexpectedTankTargetInstructions(query);
+        if (process.ReturnType != typeof(bool) || process.GetMethodBody()?.GetILAsByteArray()?.Length != 510)
+            throw UnexpectedTankTargetInstructions(process);
         return [new(single, factory, TankTargetHarmonyOwner), new(area, factory, TankTargetHarmonyOwner),
-            new(query, factory, TankTargetHarmonyOwner), new(run, factory, TankTargetHarmonyOwner)];
+            new(query, factory, TankTargetHarmonyOwner), new(run, factory, TankTargetHarmonyOwner),
+            new(process, factory, TankTargetHarmonyOwner)];
     }
 
     private static void ValidateMethod(MethodInfo method, int expectedLength, int target, int targetId, int action,
@@ -99,7 +104,16 @@ internal sealed partial class WrathTankTargetAdapter
             RewriteCombatPreflight(code, originalInstructions, original, generator);
             return instructions;
         }
+        if (original.Name == "ProcessAutoActions")
+        {
+            RewriteWrathAreaLock(code, originalInstructions, original);
+            return instructions;
+        }
 
+        if (isArea)
+            RewriteWrathAreaEntry(code, originalInstructions, original, generator);
+        else
+            RewriteWrathSingleTargetAfterResolution(code, originalInstructions, original, generator);
         RewriteInitialSelection(code, originalInstructions, original, generator, isArea);
         var comboCalls = Enumerable.Range(0, originalInstructions.Length).Where(index =>
             code.Calls(originalInstructions[index], AutoRotationHelperName, "InvokeCombo")).ToArray();

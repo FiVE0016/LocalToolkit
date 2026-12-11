@@ -344,7 +344,7 @@ internal sealed class BossRotationTargetAdapter : IDisposable
             var angle = typeof(Nullable<>).MakeGenericType(Type("Angle"));
             var entry = queue.GetNestedType("Entry")!;
             var executionHints = actionManager.GetField("<hints>P", privateInstance) ?? actionManager.GetField("_hints", privateInstance);
-            return new(assembly,
+            var binding = new Bindings(assembly,
                 manager.GetMethod("Update", [typeof(float), typeof(bool), typeof(bool)])!,
                 queue.GetMethod("Push", [action, actor, typeof(float), typeof(float), typeof(float), typeof(float),
                     typeof(float), typeof(Vector3), angle, typeof(bool), typeof(bool)])!,
@@ -359,7 +359,17 @@ internal sealed class BossRotationTargetAdapter : IDisposable
                 action.GetProperty("Raw")!, Enum.Parse(strategy, "EnemyWithHighestPriority"),
                 Convert.ToInt32(Enum.Parse(enemySelection, "Closest")), PotentialTargetBindings.Create(hints),
                 executionHints?.FieldType == hints ? executionHints : null);
+            if (BossTargetPriorityAdapter.IsBossMod75819(assembly) &&
+                (!Matches(binding.Update, typeof(void), 861) || !Matches(binding.Push, typeof(void), 36) ||
+                 !Matches(binding.Execute, typeof(bool), 376) || binding.ExecutionHints == null ||
+                 binding.PotentialTargets == null || binding.Manual?.PropertyType != typeof(bool) ||
+                 binding.AutoQueue?.PropertyType != entry))
+                throw new InvalidOperationException("BossMod 的自动施放队列与已验证的结构不一致。");
+            return binding;
         }
+
+        private static bool Matches(MethodInfo? method, Type returnType, int size) =>
+            method?.ReturnType == returnType && method.GetMethodBody()?.GetILAsByteArray()?.Length == size;
 
         internal bool TrySpellId(object action, out uint actionId)
         {

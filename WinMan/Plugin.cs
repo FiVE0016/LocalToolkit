@@ -6,7 +6,7 @@ using Dalamud.Plugin.Services;
 
 namespace LocalToolkit.WinMan;
 
-internal sealed class WindowManagerModule
+internal sealed partial class WindowManagerModule
 {
     internal const string SettingsWindowName = "多屏窗口管理###LocalToolkit.WinMan.Settings";
     private readonly IDalamudPluginInterface pi;
@@ -18,33 +18,28 @@ internal sealed class WindowManagerModule
     private readonly DockManager? manager;
     private readonly InstallerIconRepair installerIcons;
     private readonly Action<InstallerIconRepair>? drawMaintenance;
+    private readonly Action? drawCombat;
+    private readonly Action? drawItems;
     private bool open = true;
     private bool focusRequested;
     private string filter = string.Empty;
     private string? error;
     private string? commandNotice;
     private bool disposed;
-    private DateTime? restoreAt;
-    private DateTime nextRestoreCheck;
-    private const int MemberRestoreMinWaitSeconds = 3;
-    private const int MemberRestoreMaxWaitSeconds = 60;
-    /// <summary>插件从「已安装但未加载」状态持续这么久，就当作它不会加载（被禁用或加载失败），不再等它。</summary>
-    private static readonly TimeSpan UnloadedPluginGrace = TimeSpan.FromSeconds(5);
-    private readonly Dictionary<string, DateTime> unloadedPluginsSince = new();
-    private DateTime? postRestoreCheckAt;
-    private readonly List<ManagedMember> restoreOpened = new();
     private readonly ListDragController orderDrag = new();
     private string? orderDragGroupId;
 
     public WindowManagerModule(IDalamudPluginInterface pluginInterface, ICommandManager commandManager,
         IPluginLog pluginLog, IFramework pluginFramework, IClientState pluginClientState, IGameInteropProvider interop,
-        Action<InstallerIconRepair>? drawMaintenance = null)
+        Action<InstallerIconRepair>? drawMaintenance = null, Action? drawCombat = null, Action? drawItems = null)
     {
         pi = pluginInterface;
         commands = commandManager;
         log = pluginLog;
         framework = pluginFramework;
         this.drawMaintenance = drawMaintenance;
+        this.drawCombat = drawCombat;
+        this.drawItems = drawItems;
         configStore = new WindowConfigurationStore(Path.Combine(pi.GetPluginConfigDirectory(), "window-manager.json"), log);
         config = configStore.Load();
         var migrated = WindowConfigurationStore.Normalize(config, out var duplicates);
@@ -66,231 +61,6 @@ internal sealed class WindowManagerModule
         pi.UiBuilder.ShowUi += ShowGroups;
         restoreAt = DateTime.UtcNow;
         framework.Update += OnFrameworkUpdate;
-    }
-
-    private void OnFrameworkUpdate(IFramework framework)
-    {
-        // 恢复完成 5 秒后检查一次：有哪些成员窗口其实没出来，补发一次打开请求。
-        if (postRestoreCheckAt is { } checkAt && DateTime.UtcNow >= checkAt)
-        {
-            postRestoreCheckAt = null;
-            RetryMissingWindows();
-        }
-
-        if (restoreAt is not { } startAt) return;
-        if (DateTime.UtcNow < nextRestoreCheck) return;
-        nextRestoreCheck = DateTime.UtcNow.AddMilliseconds(500);
-
-        // 恢复条件：成员插件都加载完成即可，不等登录——游戏启动界面上就要能用。
-        // 下限 3 秒给游戏基本初始化，上限 60 秒防止某个插件一直加载不起来时永远不恢复。
-        var minElapsed = DateTime.UtcNow >= startAt.AddSeconds(MemberRestoreMinWaitSeconds);
-        var ready = minElapsed && MemberPluginsLoaded();
-        var deadline = DateTime.UtcNow >= startAt.AddSeconds(MemberRestoreMaxWaitSeconds);
-        if (!ready && !deadline) return;
-
-        restoreAt = null;
-        if (ready) log.Information("[多屏窗口管理] 成员插件已加载完成，开始恢复上次的窗口。");
-        else log.Warning("[多屏窗口管理] 等待成员插件加载超过 {Seconds} 秒，先按当前状态恢复。", MemberRestoreMaxWaitSeconds);
-        RestoreLastVisibleWindows();
-    }
-
-    /// <summary>
-    /// 成员窗口用到的插件是否都已加载完成。卫月内置窗口和认不出归属的成员不参与等待。
-    /// Dalamud 没有向插件暴露「插件是否启用」的状态（IExposedPlugin 只有 IsLoaded / IsBanned 等），
-    /// 所以这里用「持续未加载的时间」近似：一个插件连续 5 秒都没加载起来，
-    /// 就当作它被禁用或加载失败，不再等它，避免被它拖到上限。
-    /// </summary>
-    private bool MemberPluginsLoaded()
-    {
-        var now = DateTime.UtcNow;
-        var ready = true;
-        foreach (var group in config.Groups)
-        {
-            if (!group.Open) continue;
-            foreach (var member in group.Members)
-            {
-                if (!member.RestoreOnStartup) continue;
-                if (RestoreMatch.TryGetDalamudCommand(member.NativeName, out _)) continue;
-                var plugin = FindPluginFor(member);
-                if (plugin == null) continue;
-                if (plugin.IsLoaded)
-                {
-                    unloadedPluginsSince.Remove(plugin.InternalName);
-                    continue;
-                }
-                if (!unloadedPluginsSince.TryGetValue(plugin.InternalName, out var firstSeen))
-                {
-                    unloadedPluginsSince[plugin.InternalName] = firstSeen = now;
-                }
-                if (now - firstSeen < UnloadedPluginGrace) ready = false;
-            }
-        }
-        return ready;
-    }
-
-    /// <summary>
-    /// 恢复上次仍打开的窗口。未选中的选项卡仍可被记为打开。
-    /// </summary>
-    private void RestoreLastVisibleWindows()
-    {
-        if (config.Groups.Count == 0)
-        {
-            // 没有组合也要通知：启动闸门靠这个知道「恢复动作已经做过」，否则会一直等到兜底超时。
-            manager?.BeginStartupLayout([]);
-            return;
-        }
-        restoreOpened.Clear();
-        var opened = 0;
-        var skipped = 0;
-        var done = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var dirty = false;
-        foreach (var group in config.Groups)
-        {
-            if (!group.Open) continue;
-            foreach (var member in group.Members)
-            {
-                if (!member.RestoreOnStartup || member.HasRendered) continue;
-                var title = MemberTitle(member);
-                // 卫月自带的「设置」「插件安装器」不属于任何插件，只能用它自己的命令打开。
-                if (RestoreMatch.TryGetDalamudCommand(member.NativeName, out var command))
-                {
-                    if (!done.Add(command)) { skipped++; continue; }
-                    try
-                    {
-                        if (commands.ProcessCommand(command))
-                        {
-                            opened++;
-                            restoreOpened.Add(member);
-                            log.Information("[多屏窗口管理] 恢复卫月窗口「{Window}」：执行 {Command}", title, command);
-                        }
-                        else
-                        {
-                            skipped++;
-                            log.Warning("[多屏窗口管理] 卫月命令未执行，跳过「{Window}」：{Command}", title, command);
-                        }
-                    }
-                    catch (Exception ex) { skipped++; log.Warning(ex, "恢复卫月窗口失败: {Window}", title); }
-                    continue;
-                }
-                var plugin = FindPluginFor(member);
-                if (plugin == null)
-                {
-                    skipped++;
-                    log.Information("[多屏窗口管理] 跳过「{Window}」：认不出所属插件。窗口标题可能已过时，可在设置页「窗口与组合」里手动指定归属。", title);
-                    continue;
-                }
-                // 认错了代价很大，所以只在插件确实加载时才把归属记下来；没加载的只跳过、不改配置。
-                if (!plugin.IsLoaded)
-                {
-                    skipped++;
-                    log.Information("[多屏窗口管理] 跳过「{Window}」：插件 {Name} 已安装但没有加载。", title, plugin.InternalName);
-                    continue;
-                }
-                if (!string.Equals(member.OwnerInternalName, plugin.InternalName, StringComparison.OrdinalIgnoreCase))
-                {
-                    member.OwnerInternalName = plugin.InternalName;
-                    dirty = true;
-                }
-                var openConfig = plugin.HasConfigUi && (RestoreMatch.WantsConfigUi(member.NativeName) || !plugin.HasMainUi);
-                if (!done.Add(plugin.InternalName + (openConfig ? "|config" : "|main")))
-                {
-                    skipped++;
-                    log.Information("[多屏窗口管理] 跳过「{Window}」：{Name} 的同类界面已经打开过一次。", title, plugin.InternalName);
-                    continue;
-                }
-                try
-                {
-                    if (openConfig)
-                    {
-                        plugin.OpenConfigUi(); opened++;
-                        restoreOpened.Add(member);
-                        log.Information("[多屏窗口管理] 恢复「{Window}」→ {Name} 的设置界面", title, plugin.Name);
-                    }
-                    else if (plugin.HasMainUi)
-                    {
-                        plugin.OpenMainUi(); opened++;
-                        restoreOpened.Add(member);
-                        log.Information("[多屏窗口管理] 恢复「{Window}」→ {Name}", title, plugin.Name);
-                    }
-                    else
-                    {
-                        skipped++;
-                        log.Information("[多屏窗口管理] 跳过「{Window}」：插件 {Name} 没有可打开的界面入口。", title, plugin.InternalName);
-                    }
-                }
-                catch (Exception ex) { skipped++; log.Warning(ex, "恢复窗口失败: {Window}", title); }
-            }
-        }
-        if (dirty) Save();
-        log.Information($"[多屏窗口管理] 恢复上次窗口：打开 {opened} 个，跳过 {skipped} 个");
-        // 5 秒后检查这些窗口是不是真的出现了，没出现的补发一次。
-        // 不管这次打开了几个都要通知组合：启动闸门靠它知道「恢复动作已经做完了」，
-        // 一个都没打开时如果不通知，就会一直等到 20 秒兜底才显示界面。
-        if (restoreOpened.Count > 0) postRestoreCheckAt = DateTime.UtcNow.AddSeconds(5);
-        manager?.BeginStartupLayout(restoreOpened);
-    }
-
-    /// <summary>
-    /// 恢复完成 5 秒后检查：刚才成功打开过的成员，窗口是不是真的出现了。
-    /// 没出现的补发一次打开请求（只补一次，避免循环），每条补发都写日志。
-    /// </summary>
-    private void RetryMissingWindows()
-    {
-        if (restoreOpened.Count == 0) return;
-        var missing = 0;
-        var retried = 0;
-        foreach (var member in restoreOpened)
-        {
-            if (!member.RestoreOnStartup || member.HasRendered) continue;
-            missing++;
-            var title = MemberTitle(member);
-            try
-            {
-                if (RestoreMatch.TryGetDalamudCommand(member.NativeName, out var command))
-                {
-                    if (commands.ProcessCommand(command))
-                    {
-                        retried++;
-                        log.Information("[多屏窗口管理] 补发卫月窗口「{Window}」：{Command}", title, command);
-                    }
-                    continue;
-                }
-                var plugin = FindPluginFor(member);
-                if (plugin == null || !plugin.IsLoaded) continue;
-                var wantsConfig = RestoreMatch.WantsConfigUi(member.NativeName);
-                if (wantsConfig && plugin.HasConfigUi) plugin.OpenConfigUi();
-                else if (plugin.HasMainUi) plugin.OpenMainUi();
-                else if (plugin.HasConfigUi) plugin.OpenConfigUi();
-                else continue;
-                retried++;
-                log.Information("[多屏窗口管理] 补发窗口「{Window}」", title);
-            }
-            catch (Exception ex) { log.Warning(ex, "补发窗口失败: {Window}", title); }
-        }
-        log.Information("[多屏窗口管理] 恢复后检查：{Missing} 个成员窗口未出现，补发 {Retried} 个。", missing, retried);
-    }
-
-    private IExposedPlugin? FindPluginFor(ManagedMember member)
-    {
-        // 1) 记住的归属最可靠：汉化后窗口标题是中文，靠标题猜会全部失配。
-        if (!string.IsNullOrEmpty(member.OwnerInternalName))
-        {
-            foreach (var plugin in pi.InstalledPlugins)
-                if (plugin != null && string.Equals(plugin.InternalName, member.OwnerInternalName, StringComparison.OrdinalIgnoreCase))
-                    return plugin;
-            return null;
-        }
-
-        // 2) 没记过归属的旧数据，交给 RestoreMatch 按窗口名猜（纯函数，可用 restore-tests 离线核对）。
-        var names = new List<RestoreMatch.PluginName>();
-        foreach (var plugin in pi.InstalledPlugins)
-            if (plugin != null) names.Add(new RestoreMatch.PluginName(plugin.InternalName, plugin.Name));
-        var matched = RestoreMatch.Match(member.NativeName, names);
-        if (matched == null) return null;
-        foreach (var plugin in pi.InstalledPlugins)
-            if (plugin != null && string.Equals(plugin.InternalName, matched, StringComparison.OrdinalIgnoreCase))
-                return plugin;
-        return null;
     }
 
     private void Save() => configStore.Save(config);
@@ -397,7 +167,17 @@ internal sealed class WindowManagerModule
                     if (windowManagerReady) DrawOrderColumn();
                     ImGui.EndTabItem();
                 }
-                if (ImGui.BeginTabItem("高级与维护"))
+                if (drawCombat != null && ImGui.BeginTabItem("战斗"))
+                {
+                    drawCombat();
+                    ImGui.EndTabItem();
+                }
+                if (drawItems != null && ImGui.BeginTabItem("道具与收纳"))
+                {
+                    drawItems();
+                    ImGui.EndTabItem();
+                }
+                if (ImGui.BeginTabItem("维护"))
                 {
                     DrawAdvancedColumn(windowManagerReady);
                     ImGui.EndTabItem();

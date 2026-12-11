@@ -1,4 +1,6 @@
+using System.Collections;
 using System.Reflection;
+using System.Reflection.Emit;
 using System.Runtime.Loader;
 using System.Security.Cryptography;
 using Dalamud.Plugin;
@@ -10,15 +12,19 @@ namespace LocalToolkit;
 
 internal sealed unsafe class BossTargetPriorityAdapter(IDalamudPluginInterface pi, IPluginLog log) : IDisposable
 {
+    private static readonly Guid BossMod75819 = new("d05a085a-f693-454f-bdc4-d5806adc302a");
     private static readonly Guid[] SupportedModules =
-        [new("a39ad602-06fe-4b77-ac21-c2b918775787"), new("b3b2a890-5dbf-49a2-9327-d784998256c8")];
+        [new("a39ad602-06fe-4b77-ac21-c2b918775787"), new("b3b2a890-5dbf-49a2-9327-d784998256c8"), BossMod75819];
     private static readonly Guid HarmonyModule = new("dc2e7251-4b84-4883-90eb-eb05a041522c");
     private const string HarmonyHash = "FD77B88724F4104440DF0CF979A851D35EEC75EA3A7E86297D04ABE47C71AFF6";
+    private const string Executor75819Hash = "85970A4DDD13A533E73AAC6492CEC2652C6994C8066335B932C494FE9FB63CF2";
     private static readonly MethodInfo Prefix = typeof(BossTargetPriorityAdapter).GetMethod(
         nameof(AllowTargetWrite), BindingFlags.NonPublic | BindingFlags.Static)!;
+    private static readonly MethodInfo ClearTranspiler = typeof(BossTargetPriorityAdapter).GetMethod(
+        nameof(CreateClearTranspiler), BindingFlags.NonPublic | BindingFlags.Static)!;
     private static bool suppressHardTarget;
 
-    private (MethodInfo Target, object Harmony, MethodInfo Unpatch)? patch;
+    private (MethodInfo Setter, MethodInfo? Execute, object Harmony, MethodInfo Unpatch)? patch;
     private bool patchInstalled;
     private long nextCheck;
     private long nextWarning;
@@ -28,10 +34,12 @@ internal sealed unsafe class BossTargetPriorityAdapter(IDalamudPluginInterface p
 
     internal static bool Supports(Assembly assembly) => SupportedModules.Contains(assembly.ManifestModule.ModuleVersionId);
 
+    internal static bool IsBossMod75819(Assembly assembly) => assembly.ManifestModule.ModuleVersionId == BossMod75819;
+
     internal string? Refresh()
     {
         if (patchInstalled && patch is { } current &&
-            pi.GetPlugin(current.Target.DeclaringType!.Assembly) is { IsLoaded: true })
+            pi.GetPlugin(current.Setter.DeclaringType!.Assembly) is { IsLoaded: true })
             return problem;
 
         var now = Environment.TickCount64;
@@ -93,16 +101,27 @@ internal sealed unsafe class BossTargetPriorityAdapter(IDalamudPluginInterface p
         if (setter == null || bodySize != 76)
             throw new InvalidOperationException($"BossMod 的选敌方法与已验证的结构不一致（{bodySize?.ToString() ?? "找不到签名"}）。");
 
+        MethodInfo? execute = null;
+        if (IsBossMod75819(bossMod))
+        {
+            execute = executor.GetMethod("Execute", BindingFlags.Instance | BindingFlags.Public, Type.EmptyTypes);
+            if (execute?.ReturnType != typeof(void) || execute.GetMethodBody()?.GetILAsByteArray() is not { } il ||
+                Convert.ToHexString(SHA256.HashData(il)) != Executor75819Hash)
+                throw new InvalidOperationException("BossMod 的清除主目标指令与已验证的结构不一致。");
+        }
+
         var assembly = LoadVerifiedHarmony();
         var harmonyType = assembly.GetType("HarmonyLib.Harmony", throwOnError: true)!;
         var methodType = assembly.GetType("HarmonyLib.HarmonyMethod", throwOnError: true)!;
         var harmony = Activator.CreateInstance(harmonyType, "local.localtoolkit.target-priority")!;
         var unpatch = harmonyType.GetMethod("Unpatch", [typeof(MethodBase), typeof(MethodInfo)])!;
         var install = harmonyType.GetMethod("Patch", [typeof(MethodBase), methodType, methodType, methodType, methodType])!;
-        patch = (setter, harmony, unpatch);
+        patch = (setter, execute, harmony, unpatch);
         try
         {
             install.Invoke(harmony, [setter, Activator.CreateInstance(methodType, Prefix), null, null, null]);
+            if (execute != null)
+                install.Invoke(harmony, [execute, null, null, Activator.CreateInstance(methodType, ClearTranspiler), null]);
             patchInstalled = true;
         }
         catch
@@ -140,9 +159,68 @@ internal sealed unsafe class BossTargetPriorityAdapter(IDalamudPluginInterface p
         patchInstalled = false;
         if (patch is not { } current)
             return;
-        current.Unpatch.Invoke(current.Harmony, [current.Target, Prefix]);
+        try
+        {
+            if (current.Execute != null)
+                current.Unpatch.Invoke(current.Harmony, [current.Execute, ClearTranspiler]);
+        }
+        finally { current.Unpatch.Invoke(current.Harmony, [current.Setter, Prefix]); }
         patch = null;
     }
+
+    private static DynamicMethod CreateClearTranspiler(MethodBase original)
+    {
+        var instruction = LoadVerifiedHarmony().GetType("HarmonyLib.CodeInstruction", throwOnError: true)!;
+        var instructions = typeof(IEnumerable<>).MakeGenericType(instruction);
+        var method = new DynamicMethod("GuardBossModHardTargetClear", instructions, [instructions],
+            typeof(BossTargetPriorityAdapter).Module, skipVisibility: true);
+        var il = method.GetILGenerator();
+        il.Emit(OpCodes.Ldarg_0);
+        il.Emit(OpCodes.Call, typeof(BossTargetPriorityAdapter).GetMethod(nameof(RewriteHardTargetClear),
+            BindingFlags.NonPublic | BindingFlags.Static)!);
+        il.Emit(OpCodes.Castclass, instructions);
+        il.Emit(OpCodes.Ret);
+        return method;
+    }
+
+    private static IEnumerable RewriteHardTargetClear(IEnumerable source)
+    {
+        var type = source.GetType().GetGenericArguments().Single();
+        var opcode = type.GetField("opcode")!;
+        var operand = type.GetField("operand")!;
+        var makeInstruction = type.GetConstructor([typeof(OpCode), typeof(object)])!;
+        var result = (IList)Activator.CreateInstance(typeof(List<>).MakeGenericType(type))!;
+        var guard = typeof(BossTargetPriorityAdapter).GetMethod(nameof(AllowHardTargetClear),
+            BindingFlags.NonPublic | BindingFlags.Static)!;
+        var count = 0;
+        var code = source.Cast<object>().ToArray();
+        for (var index = 0; index < code.Length; index++)
+        {
+            var instruction = code[index];
+            result.Add(instruction);
+            if (!Equals(opcode.GetValue(instruction), OpCodes.Ldfld) ||
+                operand.GetValue(instruction) is not FieldInfo { Name: "WantClearTarget" } clear ||
+                clear.DeclaringType?.FullName != "BossMod.AIHints" || clear.FieldType != typeof(bool))
+                continue;
+
+            // Guard the condition for the direct hard-target write introduced in BossMod 7.5.8.19.
+            if (index + 5 >= code.Length ||
+                opcode.GetValue(code[index + 1]) is not OpCode branch ||
+                (branch != OpCodes.Brfalse_S && branch != OpCodes.Brfalse) ||
+                !Equals(opcode.GetValue(code[index + 5]), OpCodes.Stfld) ||
+                operand.GetValue(code[index + 5]) is not FieldInfo { Name: "Target" } target ||
+                target.DeclaringType?.FullName != typeof(TargetSystem).FullName)
+                throw new InvalidOperationException("BossMod 的清除主目标分支与已验证的结构不一致。");
+            result.Add(makeInstruction.Invoke([OpCodes.Call, guard]));
+            ++count;
+        }
+
+        if (count != 1)
+            throw new InvalidOperationException("找不到 BossMod 的清除主目标分支。");
+        return result;
+    }
+
+    private static bool AllowHardTargetClear(bool requested) => requested && !Volatile.Read(ref suppressHardTarget);
 
     private static bool AllowTargetWrite(nint __1)
     {

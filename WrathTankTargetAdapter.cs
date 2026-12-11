@@ -68,14 +68,18 @@ internal sealed partial class WrathTankTargetAdapter : IDisposable
     }
 
     internal bool Enabled => preferences.Current.WrathTankMovementTargeting;
+    internal bool ManualSingleTargetOnly => preferences.Current.ManualTargetSingleTargetOnly;
     internal bool InvincibleEnabled => preferences.Current.SkipInvincibleTargets;
     internal bool ApproachEnabled => preferences.Current.ApproachBlockedTarget;
     internal bool CombatAssistanceEnabled => InvincibleEnabled || ApproachEnabled;
-    private bool AnyEnabled => Enabled || CombatAssistanceEnabled;
+    private bool AnyEnabled => Enabled || ManualSingleTargetOnly || CombatAssistanceEnabled;
     internal string Status => status;
 
     internal void SetEnabled(bool enabled) =>
         SaveSetting(config => config.WrathTankMovementTargeting = enabled);
+
+    internal void SetManualSingleTargetOnly(bool enabled) =>
+        SaveSetting(config => config.ManualTargetSingleTargetOnly = enabled);
 
     internal void SetInvincible(bool enabled) =>
         SaveSetting(config => config.SkipInvincibleTargets = enabled);

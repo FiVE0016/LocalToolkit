@@ -12,8 +12,6 @@ internal sealed class SheathedAutomationAdapters(IDalamudPluginInterface pi, IPl
     private static readonly string[] Supported = ["BossMod", "WrathCombo"];
     private static readonly string[] DutyNavigationHelpers =
         ["GotoHelper", "GotoInnHelper", "GotoBarracksHelper", "GotoHousingHelper", "MapHelper"];
-    private static readonly Guid[] AutoDutyModules =
-        [new("535409d9-5f4b-460e-8aff-aec383c4a082"), new("d63b06c6-1116-4187-baac-803cb91fb99d")];
     private static SheathedAutomationAdapters? current;
     private readonly Func<bool> isPaused = paused;
     private readonly Dictionary<string, List<TargetHarmonyPatch>> patches = new(StringComparer.Ordinal);
@@ -63,9 +61,12 @@ internal sealed class SheathedAutomationAdapters(IDalamudPluginInterface pi, IPl
             return (name is "AutoDuty" or "BossModReborn" || Supported.Contains(name)) &&
                    pi.GetPlugin(assembly) is { IsLoaded: true };
         }).ToArray();
-        RefreshDuty(loaded.FirstOrDefault(assembly => assembly.GetName().Name == "AutoDuty"));
+        var autoDuty = loaded.FirstOrDefault(assembly => assembly.GetName().Name == "AutoDuty");
+        RefreshDuty(autoDuty);
 
         var problems = new List<string>();
+        if (!dutyKnown && autoDuty != null)
+            problems.Add($"AutoDuty {autoDuty.GetName().Version} 的跑本和寻路状态暂不可用。");
         foreach (var name in Supported)
         {
             var assembly = loaded.FirstOrDefault(candidate => candidate.GetName().Name == name);
@@ -112,7 +113,7 @@ internal sealed class SheathedAutomationAdapters(IDalamudPluginInterface pi, IPl
         if (duty?.Type.Assembly == assembly) return;
         duty = null;
         dutyKnown = false;
-        if (!AutoDutyModules.Contains(assembly.ManifestModule.ModuleVersionId)) return;
+        if (!AutoDutyTargetPriorityAdapter.Supports(assembly)) return;
         var type = assembly.GetType("AutoDuty.AutoDuty", throwOnError: true)!;
         var plugin = type.GetProperty("Plugin", BindingFlags.Static | BindingFlags.NonPublic);
         var stage = type.GetProperty("Stage", PrivateInstance);
@@ -129,6 +130,7 @@ internal sealed class SheathedAutomationAdapters(IDalamudPluginInterface pi, IPl
         }
         duty = new(type, plugin, stage, states, navigationStates.ToArray());
         dutyKnown = true;
+        log.Information("AutoDuty {Version} 的收刀暂停例外已就绪。", assembly.GetName().Version?.ToString() ?? "未知");
     }
 
     private void Bind(string name, Assembly assembly, List<TargetHarmonyPatch> list)

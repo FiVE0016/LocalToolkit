@@ -4,19 +4,26 @@ namespace LocalToolkit;
 
 public sealed class Configuration : IPluginConfiguration
 {
-    internal const int CurrentVersion = 8;
+    internal const int CurrentVersion = 12;
 
     public int Version { get; set; } = CurrentVersion;
     public bool AutoHideOrderHotbar { get; set; }
     public bool AutoRetryRepositories { get; set; }
     public bool AutoFillPluginIcons { get; set; } = true;
     public bool ManualTargetPriority { get; set; }
+    public bool ManualTargetSingleTargetOnly { get; set; }
     public bool UnlockOnTargetDeath { get; set; }
     public bool PauseAutomationWhenSheathed { get; set; } = true;
     public bool CoordinateMovementAndCast { get; set; }
     public bool WrathTankMovementTargeting { get; set; }
     public bool SkipInvincibleTargets { get; set; } = true;
     public bool ApproachBlockedTarget { get; set; }
+    public bool AutoStoreGlamourOutfits { get; set; }
+    public bool AutoStoreCabinetItems { get; set; }
+    public bool AutoStoreModifiedCabinetItems { get; set; }
+    public bool AutoUseHealingPotions { get; set; }
+    public bool AutoUseHealingPotionsInDutyOnly { get; set; }
+    public bool PreventIdleLogout { get; set; }
 
     internal Configuration Copy() => (Configuration)MemberwiseClone();
 }

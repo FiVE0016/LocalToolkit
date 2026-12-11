@@ -15,9 +15,14 @@ public sealed class Plugin : IDalamudPlugin
     private readonly SquadronHide? squadron;
     private readonly WindowManagerModule? windowManager;
     private readonly IconFixModule? iconFix;
+    private readonly WrathIpcStatus? wrathIpcStatus;
     private readonly TargetPriorityModule? targetPriority;
     private readonly WrathTankTargetAdapter? wrathTankTarget;
     private readonly CombatApproach? combatApproach;
+    private readonly GlamourOutfitModule? glamourOutfits;
+    private readonly CabinetAutoStore? cabinetAutoStore;
+    private readonly AutoPotionModule? autoPotion;
+    private readonly IdleKeepAlive? idleKeepAlive;
     private readonly SheathedAutomationModule? sheathedAutomation;
     private readonly MovementCastModule? movementCast;
     private readonly bool ppmonCommand;
@@ -52,9 +57,18 @@ public sealed class Plugin : IDalamudPlugin
         }
         try
         {
+            wrathIpcStatus = new WrathIpcStatus(pi, framework, log);
+        }
+        catch (Exception ex)
+        {
+            log.Warning(ex, "LocalToolkit: Wrath IPC 后台状态检查启动失败");
+        }
+        try
+        {
             targetPriority = new TargetPriorityModule(pi, preferences, interop, commands, framework, clientState,
                 condition, objects, targets, data, chat, log, lifecycle, scanner, () => sheathedAutomation?.IsPaused() == true,
                 () => movementCast?.Enabled == true, action => movementCast?.ShouldDelayBossAction(action) == true,
+                () => wrathIpcStatus?.Availability ?? WrathIpcAvailability.Unavailable,
                 () => wrathTankTarget?.CombatAssistanceEnabled == true,
                 (locked, candidates) => wrathTankTarget?.ShouldPauseBossCombat(locked, candidates) == true,
                 (action, target, candidates) => wrathTankTarget?.RouteBossCombat(action, target, candidates) ?? target,
@@ -150,9 +164,47 @@ public sealed class Plugin : IDalamudPlugin
 
         try
         {
+            glamourOutfits = new GlamourOutfitModule(preferences, framework, gameGui, clientState, data, log,
+                message => chat.Print(message));
+        }
+        catch (Exception ex)
+        {
+            log.Warning(ex, "LocalToolkit: 投影柜自动收纳启动失败");
+        }
+
+        try
+        {
+            cabinetAutoStore = new CabinetAutoStore(preferences, framework, gameGui, clientState, data, log,
+                message => chat.Print(message));
+        }
+        catch (Exception ex)
+        {
+            log.Warning(ex, "LocalToolkit: 收藏柜自动收藏启动失败");
+        }
+
+        try
+        {
+            autoPotion = new AutoPotionModule(preferences, framework, clientState, condition, objects, data, log);
+        }
+        catch (Exception ex)
+        {
+            log.Warning(ex, "LocalToolkit: 自动喝药启动失败");
+        }
+
+        try
+        {
+            idleKeepAlive = new IdleKeepAlive(preferences, framework, clientState, log);
+        }
+        catch (Exception ex)
+        {
+            log.Warning(ex, "LocalToolkit: 防挂机登出启动失败");
+        }
+        try
+        {
             windowManager = new WindowManagerModule(pi, commands, log, framework, clientState, interop,
-                installerIcons => MaintenancePanel.Draw(retry, iconFix, squadron, installerIcons, targetPriority, sheathedAutomation,
-                    incomingAutoTarget, movementCast, wrathTankTarget));
+                installerIcons => MaintenancePanel.DrawMaintenance(retry, iconFix, squadron, installerIcons, idleKeepAlive),
+                () => MaintenancePanel.DrawCombat(targetPriority, sheathedAutomation, incomingAutoTarget, movementCast, wrathTankTarget),
+                () => MaintenancePanel.DrawItems(autoPotion, glamourOutfits, cabinetAutoStore));
         }
         catch (Exception ex)
         {
@@ -185,9 +237,14 @@ public sealed class Plugin : IDalamudPlugin
         if (iconfixCommand)
             commands.RemoveHandler("/iconfix");
         windowManager?.Dispose();
+        idleKeepAlive?.Dispose();
+        autoPotion?.Dispose();
+        cabinetAutoStore?.Dispose();
+        glamourOutfits?.Dispose();
         combatApproach?.Dispose();
         wrathTankTarget?.Dispose();
         targetPriority?.Dispose();
+        wrathIpcStatus?.Dispose();
         movementCast?.Dispose();
         sheathedAutomation?.Dispose();
         iconFix?.Dispose();

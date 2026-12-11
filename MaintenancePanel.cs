@@ -6,8 +6,7 @@ namespace LocalToolkit;
 
 internal static class MaintenancePanel
 {
-    internal static void Draw(RetryModule? retry, IconFixModule? icons, SquadronHide? squadron,
-        InstallerIconRepair installerIcons, TargetPriorityModule? targetPriority, SheathedAutomationModule? sheathedAutomation,
+    internal static void DrawCombat(TargetPriorityModule? targetPriority, SheathedAutomationModule? sheathedAutomation,
         IncomingAutoTargetModule incomingAutoTarget, MovementCastModule? movementCast, WrathTankTargetAdapter? wrathTankTarget)
     {
         if (ImGui.CollapsingHeader("受击选敌"))
@@ -65,6 +64,12 @@ internal static class MaintenancePanel
                 if (ImGui.Checkbox("目标死亡后自动解除锁定", ref unlockOnDeath))
                     targetPriority.SetUnlockOnTargetDeath(unlockOnDeath);
                 ToolboxHelp.Inline(ToolboxHelp.TargetDeathRelease);
+                if (wrathTankTarget != null)
+                {
+                    var singleTarget = wrathTankTarget.ManualSingleTargetOnly;
+                    if (ImGui.Checkbox("让 WrathCombo 对锁定目标使用单体循环", ref singleTarget))
+                        wrathTankTarget.SetManualSingleTargetOnly(singleTarget);
+                }
                 if (ImGui.Button("锁定当前目标"))
                     targetPriority.LockCurrent();
                 ImGui.SameLine();
@@ -114,6 +119,79 @@ internal static class MaintenancePanel
             {
                 ImGui.TextWrapped("战斗选敌未加载，请查看卫月日志。");
             }
+        }
+
+    }
+
+    internal static void DrawItems(AutoPotionModule? autoPotion, GlamourOutfitModule? glamourOutfits,
+        CabinetAutoStore? cabinetAutoStore)
+    {
+        if (ImGui.CollapsingHeader("自动喝药"))
+        {
+            if (autoPotion is { Available: true })
+            {
+                var enabled = autoPotion.Enabled;
+                if (ImGui.Checkbox("缺血时自动使用恢复药", ref enabled))
+                    autoPotion.SetEnabled(enabled);
+                var dutyOnly = autoPotion.DutyOnly;
+                if (ImGui.Checkbox("仅限副本内自动喝药", ref dutyOnly))
+                    autoPotion.SetDutyOnly(dutyOnly);
+                ImGui.TextWrapped($"优先用能回满的最小剂量，无药能回满时用当前回血最多的。至少利用 {AutoPotionPlanner.MinimumUsefulPercent}% 药效，同等回血优先普通品质。");
+            }
+            else
+            {
+                ImGui.TextWrapped("自动喝药不可用，请查看卫月日志。");
+            }
+        }
+
+        if (ImGui.CollapsingHeader("投影柜"))
+        {
+            if (glamourOutfits is { } outfits)
+            {
+                var enabled = outfits.Enabled;
+                if (ImGui.Checkbox("打开投影柜时自动整理", ref enabled))
+                    outfits.SetEnabled(enabled);
+                ImGui.TextWrapped("只把无法放进收藏柜的装备收纳成投影套装，包括补齐已有套装。每件收纳消耗一个幻象棱晶。");
+                ImGui.TextWrapped("已在投影柜里、能放进收藏柜的装备会自动取出，包括套装中的可收藏部件。");
+                ImGui.TextWrapped(outfits.Status);
+            }
+            else
+            {
+                ImGui.TextWrapped("投影柜功能未加载，请查看卫月日志。");
+            }
+        }
+
+        if (ImGui.CollapsingHeader("收藏柜"))
+        {
+            if (cabinetAutoStore is { } cabinet)
+            {
+                var enabled = cabinet.Enabled;
+                if (ImGui.Checkbox("打开收藏柜时自动收藏", ref enabled))
+                    cabinet.SetEnabled(enabled);
+                var includeModified = cabinet.IncludeModified;
+                ImGui.BeginDisabled(!enabled);
+                if (ImGui.Checkbox("也收藏会清除装备附加状态的物品", ref includeModified))
+                    cabinet.SetIncludeModified(includeModified);
+                ImGui.EndDisabled();
+                ImGui.TextWrapped("收藏会清除染色、投影、魔晶石、队徽和精炼度。会跳过职业装备套装中登记的装备。");
+                ImGui.TextWrapped(cabinet.Status);
+            }
+            else
+            {
+                ImGui.TextWrapped("收藏柜功能未加载，请查看卫月日志。");
+            }
+        }
+
+    }
+
+    internal static void DrawMaintenance(RetryModule? retry, IconFixModule? icons, SquadronHide? squadron,
+        InstallerIconRepair installerIcons, IdleKeepAlive? idle)
+    {
+        if (idle != null && ImGui.CollapsingHeader("防挂机登出"))
+        {
+            var enabled = idle.Enabled;
+            if (ImGui.Checkbox("长时间无输入时重置游戏闲置计时", ref enabled))
+                idle.SetEnabled(enabled);
         }
 
         if (ImGui.CollapsingHeader("插件图标"))

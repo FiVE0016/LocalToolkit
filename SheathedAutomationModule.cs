@@ -22,6 +22,7 @@ internal sealed unsafe class SheathedAutomationModule : IDisposable
     private readonly ICallGateSubscriber<bool> lifestreamBusy;
     private readonly ICallGateSubscriber<bool> bossAi;
     private readonly ICallGateSubscriber<bool> pathfinding;
+    private readonly ICallGateSubscriber<bool> navPathfinding;
     private readonly ICallGateSubscriber<bool> followingPath;
     private volatile bool disposed;
     private volatile string status = "正在检查收刀状态。";
@@ -42,6 +43,7 @@ internal sealed unsafe class SheathedAutomationModule : IDisposable
         lifestreamBusy = pi.GetIpcSubscriber<bool>("Lifestream.IsBusy");
         bossAi = pi.GetIpcSubscriber<bool>("BossMod.AI.IsEnabled");
         pathfinding = pi.GetIpcSubscriber<bool>("vnavmesh.SimpleMove.PathfindInProgress");
+        navPathfinding = pi.GetIpcSubscriber<bool>("vnavmesh.Nav.PathfindInProgress");
         followingPath = pi.GetIpcSubscriber<bool>("vnavmesh.Path.IsRunning");
         pause = pi.GetIpcProvider<bool>("LocalToolkit.SheathedAutomation.IsPaused");
         pause.RegisterFunc(IsPaused);
@@ -88,14 +90,14 @@ internal sealed unsafe class SheathedAutomationModule : IDisposable
         if (dutyRunning) return State.AutoDuty;
         if (dutyNavigation) return State.DutyNavigation;
         if (Running(questRunning)) return State.Quest;
-        if (Running(pathfinding) || Running(followingPath)) return State.Navigation;
+        if (Running(pathfinding) || Running(navPathfinding) || Running(followingPath)) return State.Navigation;
         return ((Character*)player.Address)->IsWeaponDrawn ? State.Drawn : State.Paused;
     }
 
     private static bool Running(ICallGateSubscriber<bool> channel) => channel.HasFunction && channel.InvokeFunc();
 
-    private static bool HasPauseOrExemption(State? state) =>
-        state is State.Paused or State.AutoDuty or State.DutyNavigation or State.Quest or State.Navigation;
+    private static bool ShouldLog(State? state) =>
+        state is State.WaitingForAutoDuty or State.Paused or State.AutoDuty or State.DutyNavigation or State.Quest or State.Navigation;
 
     private void Update(IFramework _)
     {
@@ -119,7 +121,7 @@ internal sealed unsafe class SheathedAutomationModule : IDisposable
             status = problem == null ? text : text + " " + problem;
             if (previous != state)
             {
-                if (HasPauseOrExemption(state) || HasPauseOrExemption(previous))
+                if (ShouldLog(state) || ShouldLog(previous))
                     log.Information("[收刀暂停] {State}", status);
                 previous = state;
             }

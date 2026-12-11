@@ -95,7 +95,7 @@ internal sealed class BossMovement
             activeModules = rt?.GetField("_activeModules", Instance);
             var ht = hints?.GetType();
             maxCast = ht?.GetField("MaxCastTime", Instance);
-            cancel = ht?.GetField("ForceCancelCast", Instance);
+            cancel = ht?.GetField("WantCancelCast", Instance) ?? ht?.GetField("ForceCancelCast", Instance);
             forced = ht?.GetField("ForcedMovement", Instance);
         }
 

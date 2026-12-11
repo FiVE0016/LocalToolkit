@@ -17,7 +17,9 @@ internal static class AutomaticSource
             if (type?.FullName is not { } name || method == null) continue;
             if (Match(name, method.Name) is not { } source) continue;
             var assembly = type.Assembly.GetName();
-            if (assembly.Name == source.Name && IsSupported(source, assembly.Version))
+            if (assembly.Name == source.Name && (source.Name == "AutoDuty"
+                ? AutoDutyTargetPriorityAdapter.Supports(type.Assembly)
+                : IsSupported(source, assembly.Version)))
                 return source.Name;
         }
         return null;
@@ -27,14 +29,12 @@ internal static class AutomaticSource
     private static readonly (string Name, Version Version) Quest = ("Questionable", new(15, 756, 3, 63));
     private static readonly (string Name, Version Version) Duty = ("AutoDuty", new(0, 0, 0, 399));
     private static readonly Version QuestUpdate = new(15, 756, 3, 64);
-    private static readonly Version DutyUpdate = new(0, 0, 0, 402);
     private static readonly Version WrathUpdate = new(1, 0, 4, 29);
 
     private static bool IsSupported((string Name, Version Version) source, Version? version) =>
         version == source.Version || (source.Name switch
         {
             "Questionable" => version == QuestUpdate,
-            "AutoDuty" => version == DutyUpdate,
             "WrathCombo" => version == WrathUpdate,
             _ => false,
         });

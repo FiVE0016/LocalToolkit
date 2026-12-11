@@ -19,7 +19,8 @@ internal sealed unsafe class ManualTargetInput : IDisposable
     private const string WorldSelectionSignature = "40 57 48 83 EC 40 48 89 5C 24 50 48 8B F9 48 89 6C 24 58 48 89 74 24 60 49 8B F0 4C 89 74 24 38";
     private const int WorldSelectionSetterCallOffset = 0x3F5;
     private static readonly Guid[] LifestreamModules =
-        [new("7f47e9a6-c22c-4761-8442-af7b61897364"), new("9905796c-e503-473a-92a5-1bf81977f5b5")];
+        [new("7f47e9a6-c22c-4761-8442-af7b61897364"), new("9905796c-e503-473a-92a5-1bf81977f5b5"),
+            new("b051fb11-f76c-4ef5-9f90-ed52d961a6bb"), new("f6356c13-0993-40dd-a95a-4bd2748f470a")];
     private static readonly Guid[] QuestionableModules =
         [new("b1c915d5-b416-477b-86ff-001f14aee141"), new("a56a6e43-74ea-4438-8626-3b9a56d771e8")];
 

@@ -60,6 +60,7 @@ internal sealed class TargetPriorityModule : IDisposable
         ICommandManager commands, IFramework framework, IClientState client, ICondition condition,
         IObjectTable objects, ITargetManager targets, IDataManager data, IChatGui chat, IPluginLog log, IAddonLifecycle lifecycle, ISigScanner scanner,
         Func<bool> automationPaused, Func<bool> castCoordinationEnabled, Func<uint, bool> delayBossAction,
+        Func<WrathIpcAvailability> wrathIpcAvailability,
         Func<bool>? combatAssistanceEnabled = null, Func<ulong, IEnumerable<ulong>, bool>? pauseForInvincibility = null,
         Func<uint, ulong, IEnumerable<ulong>, ulong>? routeAutomaticAttack = null,
         Func<uint, ulong, bool>? allowFinalWrathAttack = null)
@@ -78,7 +79,7 @@ internal sealed class TargetPriorityModule : IDisposable
         this.castCoordinationEnabled = castCoordinationEnabled;
         this.combatAssistanceEnabled = combatAssistanceEnabled;
         enabled = preferences.Current.ManualTargetPriority;
-        adapters = new TargetPriorityAdapters(pi, log);
+        adapters = new TargetPriorityAdapters(pi, log, wrathIpcAvailability);
         bossTarget = new BossTargetPriorityAdapter(pi, log);
         bossRotation = new BossRotationTargetAdapter(pi, log, Capturing, EffectiveActionTarget, RouteBossAction, delayBossAction,
             combatAssistanceEnabled, pauseForInvincibility, routeAutomaticAttack);

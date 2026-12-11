@@ -23,6 +23,7 @@ internal sealed class TargetPriorityAdapters : IDisposable
 
     private readonly IDalamudPluginInterface pluginInterface;
     private readonly IPluginLog log;
+    private readonly Func<WrathIpcAvailability> availability;
     private readonly ICallGateSubscriber<bool> ready;
     private readonly ICallGateSubscriber<string, string, Guid?> register;
     private readonly ICallGateSubscriber<object, object> getOption;
@@ -36,10 +37,12 @@ internal sealed class TargetPriorityAdapters : IDisposable
     private long checkAfter;
     private string? issue;
 
-    internal TargetPriorityAdapters(IDalamudPluginInterface pluginInterface, IPluginLog log)
+    internal TargetPriorityAdapters(IDalamudPluginInterface pluginInterface, IPluginLog log,
+        Func<WrathIpcAvailability> availability)
     {
         this.pluginInterface = pluginInterface;
         this.log = log;
+        this.availability = availability;
         ready = pluginInterface.GetIpcSubscriber<bool>("WrathCombo.IPCReady");
         register = pluginInterface.GetIpcSubscriber<string, string, Guid?>("WrathCombo.RegisterForLease");
         getOption = pluginInterface.GetIpcSubscriber<object, object>("WrathCombo.GetAutoRotationConfigState");
@@ -68,9 +71,19 @@ internal sealed class TargetPriorityAdapters : IDisposable
                 return Report("WrathCombo 的协调接口尚未就绪。");
             }
 
-            if (!AppDomain.CurrentDomain.GetAssemblies().Any(assembly =>
-                    WrathActionTargetAdapter.Supports(assembly) && pluginInterface.GetPlugin(assembly) is { IsLoaded: true }))
-                return Report($"WrathCombo {wrath.Version} 的选敌接口尚未验证。");
+            var ipc = availability();
+            if (ipc != WrathIpcAvailability.Enabled)
+            {
+                rebindAfterDisconnect = true;
+                if (ipc == WrathIpcAvailability.Disabled)
+                    lease = null;
+                return Report(ipc switch
+                {
+                    WrathIpcAvailability.Pending => "WrathCombo 正在后台检查协调接口状态。",
+                    WrathIpcAvailability.Disabled => "WrathCombo 的协调接口已停用。",
+                    _ => $"WrathCombo {wrath.Version} 的后台协调接口尚未就绪。",
+                });
+            }
 
             if (!register.HasFunction || !getOption.HasFunction || !setOption.HasFunction || !release.HasAction)
                 return Report("WrathCombo 的选敌租约接口尚未就绪。");

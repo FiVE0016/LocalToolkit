@@ -131,6 +131,8 @@ internal sealed partial class WrathTankTargetAdapter
 
     private static IBattleChara? SelectWrathInitialTarget(Enum mode, uint button, IBattleChara? current)
     {
+        if (IsDpsMode(mode) && GetWrathManualSingleTarget() is { } locked)
+            return locked;
         if (current != null)
             return current;
         var adapter = Volatile.Read(ref active);
