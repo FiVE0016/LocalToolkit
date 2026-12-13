@@ -1,7 +1,9 @@
 using System.Diagnostics;
+using System.Reflection;
 using Dalamud.Game.Addon.Lifecycle;
 using Dalamud.Game.Addon.Lifecycle.AddonArgTypes;
 using Dalamud.Hooking;
+using Dalamud.Plugin;
 using Dalamud.Plugin.Services;
 using FFXIVClientStructs.FFXIV.Client.Game.Control;
 using FFXIVClientStructs.FFXIV.Client.Game.Object;
@@ -18,11 +20,6 @@ internal sealed unsafe class ManualTargetInput : IDisposable
 
     private const string WorldSelectionSignature = "40 57 48 83 EC 40 48 89 5C 24 50 48 8B F9 48 89 6C 24 58 48 89 74 24 60 49 8B F0 4C 89 74 24 38";
     private const int WorldSelectionSetterCallOffset = 0x3F5;
-    private static readonly Guid[] LifestreamModules =
-        [new("7f47e9a6-c22c-4761-8442-af7b61897364"), new("9905796c-e503-473a-92a5-1bf81977f5b5"),
-            new("b051fb11-f76c-4ef5-9f90-ed52d961a6bb"), new("f6356c13-0993-40dd-a95a-4bd2748f470a")];
-    private static readonly Guid[] QuestionableModules =
-        [new("b1c915d5-b416-477b-86ff-001f14aee141"), new("a56a6e43-74ea-4438-8626-3b9a56d771e8")];
 
     [Flags]
     private enum Intent { None = 0, Select = 1, Clear = 2 }
@@ -51,6 +48,7 @@ internal sealed unsafe class ManualTargetInput : IDisposable
     private readonly IAddonLifecycle lifecycle;
     private readonly IFramework framework;
     private readonly IPluginLog log;
+    private readonly IDalamudPluginInterface? pluginInterface;
     private readonly Func<bool> active;
     private readonly Func<ulong, bool, bool> allowChange;
     private readonly Action<ulong> manualChanged;
@@ -74,11 +72,13 @@ internal sealed unsafe class ManualTargetInput : IDisposable
     internal ManualTargetInput(IAddonLifecycle lifecycle, ISigScanner scanner, IGameInteropProvider interop, IFramework framework,
         IPluginLog log, Func<bool> active, Func<ulong, bool, bool> allowChange, Action<ulong> manualChanged,
         Func<bool>? automationPaused = null, Func<TargetBorrower, bool>? canBorrow = null,
-        Action<TargetBorrower, ulong>? borrowedChanged = null, Func<bool>? canAcceptNativeClear = null)
+        Action<TargetBorrower, ulong>? borrowedChanged = null, Func<bool>? canAcceptNativeClear = null,
+        IDalamudPluginInterface? pluginInterface = null)
     {
         this.lifecycle = lifecycle;
         this.framework = framework;
         this.log = log;
+        this.pluginInterface = pluginInterface;
         this.active = active;
         this.allowChange = allowChange;
         this.manualChanged = manualChanged;
@@ -249,7 +249,8 @@ internal sealed unsafe class ManualTargetInput : IDisposable
                     !(requested == 0 && current != 0 && canAcceptNativeClear?.Invoke() == true &&
                       !IsManagedTargetWrite() && !IsAutomaticTargetWrite()))
                 {
-                    borrower = FindActiveBorrower();
+                    try { borrower = FindActiveBorrower(); }
+                    catch (Exception error) { Warn(error); return false; }
                     if (borrower == TargetBorrower.None)
                         return false;
                 }
@@ -377,7 +378,7 @@ internal sealed unsafe class ManualTargetInput : IDisposable
 
     private TargetBorrower FindActiveBorrower()
     {
-        if (canBorrow == null) return TargetBorrower.None;
+        if (pluginInterface == null || canBorrow == null) return TargetBorrower.None;
         var lifestreamActive = canBorrow(TargetBorrower.Lifestream);
         var questActive = canBorrow(TargetBorrower.Questionable);
         if (!lifestreamActive && !questActive) return TargetBorrower.None;
@@ -386,11 +387,29 @@ internal sealed unsafe class ManualTargetInput : IDisposable
         {
             var type = frame.GetMethod()?.DeclaringType;
             if (type == null) continue;
-            var module = type.Module.ModuleVersionId;
-            if (LifestreamModules.Contains(module)) return lifestreamActive ? TargetBorrower.Lifestream : TargetBorrower.None;
-            if (QuestionableModules.Contains(module)) return questActive ? TargetBorrower.Questionable : TargetBorrower.None;
+            if (ResolveBorrower(pluginInterface, type.Assembly, lifestreamActive, questActive) is { } owner)
+                return owner;
         }
         return TargetBorrower.None;
+    }
+
+    // Null skips unrelated frames. An inactive or stale borrower is a hard stop, even
+    // when the other plugin happens to be busy farther down the same call stack.
+    private static TargetBorrower? ResolveBorrower(IDalamudPluginInterface pi, Assembly caller,
+        bool lifestreamActive, bool questActive)
+    {
+        var name = caller.GetName().Name;
+        var owner = name switch
+        {
+            "Lifestream" => lifestreamActive ? TargetBorrower.Lifestream : TargetBorrower.None,
+            "Questionable" => questActive ? TargetBorrower.Questionable : TargetBorrower.None,
+            _ => (TargetBorrower?)null,
+        };
+        if (owner is null or TargetBorrower.None) return owner;
+
+        // Dalamud resolves by the actual load context, including after an in-game update.
+        return pi.GetPlugin(caller) is { IsLoaded: true } plugin && plugin.InternalName == name
+            ? owner : TargetBorrower.None;
     }
 
     private static bool IsAutomaticTargetWrite()

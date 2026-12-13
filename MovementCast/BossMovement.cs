@@ -86,14 +86,17 @@ internal sealed class BossMovement
             var target = provider.Target;
             var type = target?.GetType();
             if (type?.DeclaringType?.FullName != "BossMod.Services.IpcService" ||
-                !BossTargetPriorityAdapter.Supports(type.Assembly))
+                type.Assembly.GetName().Name != "BossMod")
                 return;
             var service = type.GetField("<>4__this", Instance)?.GetValue(target);
             rotation = service?.GetType().GetField("<autorotation>P", Instance)?.GetValue(service);
             var rt = rotation?.GetType();
+            if (rt?.FullName != "BossMod.Autorotation.RotationModuleManager" || rt.Assembly != type.Assembly)
+                return;
             hints = rt?.GetField("Hints", Instance)?.GetValue(rotation);
             activeModules = rt?.GetField("_activeModules", Instance);
             var ht = hints?.GetType();
+            if (ht?.FullName != "BossMod.AIHints" || ht.Assembly != type.Assembly) return;
             maxCast = ht?.GetField("MaxCastTime", Instance);
             cancel = ht?.GetField("WantCancelCast", Instance) ?? ht?.GetField("ForceCancelCast", Instance);
             forced = ht?.GetField("ForcedMovement", Instance);
@@ -103,7 +106,8 @@ internal sealed class BossMovement
         {
             seconds = float.MaxValue;
             if (rotation == null || hints == null || activeModules == null ||
-                maxCast == null || cancel == null || forced == null)
+                maxCast?.FieldType != typeof(float) || cancel?.FieldType != typeof(bool) ||
+                (forced?.FieldType != typeof(Vector3?) && forced?.FieldType != typeof(Vector3)))
                 return false;
             long now = Stopwatch.GetTimestamp();
             if (now >= nextRead)

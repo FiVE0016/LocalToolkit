@@ -24,6 +24,7 @@ internal sealed unsafe class ManualTargetGuard : IDisposable
     private readonly IObjectTable objects;
     private readonly IDataManager data;
     private readonly IPluginLog log;
+    private readonly IDalamudPluginInterface pluginInterface;
     private volatile bool ready;
     private long nextWarning;
     private int blocked;
@@ -38,6 +39,7 @@ internal sealed unsafe class ManualTargetGuard : IDisposable
         this.objects = objects;
         this.data = data;
         this.log = log;
+        pluginInterface = pi;
         targetMode = pi.GetIpcSubscriber<ulong>("LocalToolkit.ManualTargetPriority.GetActionTarget");
         automationPaused = pi.GetIpcSubscriber<bool>("LocalToolkit.SheathedAutomation.IsPaused");
         questRunning = pi.GetIpcSubscriber<bool>("Questionable.IsRunning");
@@ -65,7 +67,8 @@ internal sealed unsafe class ManualTargetGuard : IDisposable
     internal int Blocked => Volatile.Read(ref blocked);
     internal int Redirected => Volatile.Read(ref redirected);
 
-    internal bool ShouldPauseAutomaticAction() => IsAutomationPaused() && AutomaticSource.Identify() != null;
+    internal string? IdentifySource() => AutomaticSource.Identify(pluginInterface);
+    internal bool ShouldPauseAutomaticAction() => IsAutomationPaused() && IdentifySource() != null;
 
     private bool IsAutomationPaused()
     {
@@ -84,7 +87,7 @@ internal sealed unsafe class ManualTargetGuard : IDisposable
         try
         {
             var locked = targetMode.InvokeFunc();
-            if (locked is 0 or BlockedTarget || AutomaticSource.Identify() is not { } source ||
+            if (locked is 0 or BlockedTarget || IdentifySource() is not { } source ||
                 (source == "Questionable" && questRunning.HasFunction && questRunning.InvokeFunc()))
                 return true;
             if (manager != null && location == null && actionId < 1_000_000)

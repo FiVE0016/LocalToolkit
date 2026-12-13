@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Numerics;
 using System.Reflection;
 using Dalamud.Game.ClientState.Conditions;
 using Dalamud.Game.ClientState.Objects.Enums;
@@ -6,9 +7,11 @@ using Dalamud.Game.ClientState.Objects.Types;
 using Dalamud.Plugin;
 using Dalamud.Plugin.Services;
 using FFXIVClientStructs.FFXIV.Client.Game;
+using FFXIVClientStructs.FFXIV.Client.Game.Group;
 using FFXIVClientStructs.FFXIV.Client.Game.UI;
 using FFXIVClientStructs.FFXIV.Client.UI.Agent;
 using GameObject = FFXIVClientStructs.FFXIV.Client.Game.Object.GameObject;
+using LuminaClassJob = Lumina.Excel.Sheets.ClassJob;
 using LuminaAction = Lumina.Excel.Sheets.Action;
 
 namespace LocalToolkit;
@@ -16,6 +19,8 @@ namespace LocalToolkit;
 internal sealed partial class WrathTankTargetAdapter : IDisposable
 {
     private const uint WrathAcceptedRangeResult = 565;
+    private const int MissingEnmity = -1;
+    private const int UnknownEnmity = -2;
     private const long PressureWindow = 8_000;
     private static WrathTankTargetAdapter? active;
     private readonly IDalamudPluginInterface pi;
@@ -35,6 +40,7 @@ internal sealed partial class WrathTankTargetAdapter : IDisposable
     private readonly Action<ulong>? preferReachableTarget;
     private readonly Dictionary<ulong, (long LastHit, int PartyHits)> partyPressure = [];
     private IReadOnlyList<TargetHarmonyPatch> patches = [];
+    private Assembly? provider;
     private WrathSelection? wrath;
     private long nextProbe;
     private long movingUntil;
@@ -72,7 +78,9 @@ internal sealed partial class WrathTankTargetAdapter : IDisposable
     internal bool InvincibleEnabled => preferences.Current.SkipInvincibleTargets;
     internal bool ApproachEnabled => preferences.Current.ApproachBlockedTarget;
     internal bool CombatAssistanceEnabled => InvincibleEnabled || ApproachEnabled;
-    private bool AnyEnabled => Enabled || ManualSingleTargetOnly || CombatAssistanceEnabled;
+    private bool NeedsSelection => Enabled || ManualSingleTargetOnly || CombatAssistanceEnabled ||
+        TwoEnemyMode != TwoEnemySingleTargetMode.Off;
+    private bool AnyEnabled => NeedsSelection || ReserveTankInvulnerability;
     internal string Status => status;
 
     internal void SetEnabled(bool enabled) =>
@@ -87,12 +95,13 @@ internal sealed partial class WrathTankTargetAdapter : IDisposable
     internal void SetApproach(bool enabled) =>
         SaveSetting(config => config.ApproachBlockedTarget = enabled);
 
-    private void SaveSetting(Action<Configuration> change) => _ = framework.RunOnFrameworkThread(() =>
+    private void SaveSetting(Action<Configuration> change, bool resetTwoEnemy = false) => _ = framework.RunOnFrameworkThread(() =>
     {
         if (disposed) return;
         try
         {
             preferences.Update(change);
+            if (resetTwoEnemy) ResetTwoEnemySelection();
             nextProbe = 0;
             nextDecision = 0;
             nextInvincibleCheck = 0;
@@ -109,35 +118,57 @@ internal sealed partial class WrathTankTargetAdapter : IDisposable
 
     private void Update(IFramework _)
     {
-        if (disposed || !AnyEnabled)
+        if (disposed)
             return;
 
         try
         {
+            if (!AnyEnabled)
+            {
+                if (provider != null)
+                {
+                    Unbind();
+                    status = "工具箱选敌协调已关闭。";
+                }
+                return;
+            }
+            if (!ReserveTankInvulnerability && (reserveScopePatch != null || reserveBindingFailed))
+                ReleaseTankInvulnerabilityProtection();
             if (Enabled) ObserveMovement();
             var now = Environment.TickCount64;
             if (now < nextProbe)
                 return;
             nextProbe = now + 2_000;
-            if (wrath is { } binding && pi.GetPlugin(binding.Assembly) is { IsLoaded: true })
-                return;
-
-            Unbind();
-            var assembly = AppDomain.CurrentDomain.GetAssemblies().FirstOrDefault(candidate =>
-                candidate.GetName().Name == "WrathCombo" && pi.GetPlugin(candidate) is { IsLoaded: true });
-            if (assembly == null)
+            if (provider == null || pi.GetPlugin(provider) is not { IsLoaded: true })
             {
-                status = "等待 WrathCombo 加载。";
-                return;
-            }
-            if (assembly.ManifestModule.ModuleVersionId != SupportedTankTargetModule)
-            {
-                status = "当前 WrathCombo 版本的坦克选敌接口尚未验证。";
-                return;
+                Unbind();
+                provider = AppDomain.CurrentDomain.GetAssemblies().SingleOrDefault(candidate =>
+                    candidate.GetName().Name == "WrathCombo" && pi.GetPlugin(candidate) is { IsLoaded: true });
+                if (provider == null)
+                {
+                    status = "等待 WrathCombo 加载。";
+                    return;
+                }
+                Volatile.Write(ref active, this);
             }
 
-            var selection = new WrathSelection(assembly);
-            patches = CreateTankTargetPatches(assembly);
+            // The reserve scope only needs Run and ActionReady. A change to ExecuteAoE, for
+            // example, must not stop protection or make us install unrelated combat hooks.
+            RefreshTankInvulnerabilityProtection(provider);
+            if (!NeedsSelection)
+            {
+                if (wrath != null) ReleaseTargeting();
+                status = "工具箱选敌协调已关闭。";
+                return;
+            }
+            if (patches.Count != 0) return;
+
+            if (wrath == null)
+            {
+                wrath = new WrathSelection(provider);
+                wrath.BindModeReader(pi);
+            }
+            patches = CreateTankTargetPatches(provider);
             try
             {
                 foreach (var patch in patches)
@@ -145,17 +176,16 @@ internal sealed partial class WrathTankTargetAdapter : IDisposable
             }
             catch
             {
-                Unbind();
+                RemoveSelectionPatches();
                 throw;
             }
-            wrath = selection;
-            Volatile.Write(ref active, this);
             status = "WrathCombo 选敌协调接口已就绪。";
             log.Information("[战斗选敌] {Status}", status);
         }
         catch (Exception error)
         {
-            status = "WrathCombo 坦克选敌接口暂不可用，请查看卫月日志。";
+            // Valid read-only delegates remain usable by BossMod if the Wrath patch fails.
+            status = "WrathCombo 自动选敌接口暂不可用，请查看卫月日志。";
             Warn(error);
         }
     }
@@ -187,6 +217,13 @@ internal sealed partial class WrathTankTargetAdapter : IDisposable
 
         try
         {
+            if (!area && adapter.TryChooseTwoEnemyTarget(mode, actionId, current, explicitTarget, out var preferred))
+            {
+                selected = preferred;
+                adapter.NotifyReachable(preferred);
+                return preferred.GameObjectId != current?.GameObjectId;
+            }
+
             if (adapter.Enabled && !explicitTarget && IsAutomatic(mode))
             {
                 var retargeted = adapter.TrySelect(binding, actionId, current, area, minimumAreaTargets, out selected,
@@ -208,8 +245,8 @@ internal sealed partial class WrathTankTargetAdapter : IDisposable
         }
     }
 
-    private static bool IsAutomatic(Enum mode) => mode.GetType().FullName == "WrathCombo.API.Enum.DPSRotationMode" &&
-        Convert.ToInt32(mode, CultureInfo.InvariantCulture) is >= 1 and <= 7 and not 5;
+    private static bool IsAutomatic(Enum mode) => DpsModeName(mode) is "Highest_Max" or "Lowest_Max" or
+        "Highest_Current" or "Lowest_Current" or "Nearest" or "Furthest";
 
     private unsafe bool TrySelect(WrathSelection binding, uint actionId, IBattleChara? current, bool area,
         int minimumAreaTargets, out IBattleChara? selected, out uint ranged, out bool reachable)
@@ -218,16 +255,18 @@ internal sealed partial class WrathTankTargetAdapter : IDisposable
         ranged = 0;
         reachable = false;
         if (!IsPvE() || objects.LocalPlayer is not { IsDead: false, Address: not 0 } player ||
-            !player.ClassJob.IsValid || player.ClassJob.Value.Role != 1 || protectedTarget() || automationPaused() ||
+            !player.ClassJob.IsValid || player.ClassJob.Value.Role != 1 || protectedTarget() ||
+            borrowedTarget?.Invoke() == true || automationPaused() ||
             data.GetExcelSheet<LuminaAction>()?.GetRowOrDefault(actionId) is not
                 { CanTargetHostile: true, CanTargetSelf: false, TargetArea: false } action)
             return false;
 
         var now = Environment.TickCount64;
         var moving = now < movingUntil;
+        var stanceActive = TankActions.TryGetStance(player.ClassJob.RowId, out var stance) && TankActions.HasStance(player, stance);
         var actionRange = ActionManager.GetActionRange(actionId);
         var isGcd = action.ActionCategory.RowId is 2 or 3;
-        var fallback = moving && !area && condition[ConditionFlag.InCombat] && actionRange is > 0 and <= 3
+        var fallback = (moving || stanceActive) && !area && condition[ConditionFlag.InCombat] && actionRange is > 0 and <= 3
             ? RangedAction(player.ClassJob.RowId) : 0;
         var fallbackReady = fallback != 0 && binding.ActionReady(fallback, false, false);
         var fallbackRange = fallbackReady ? ActionManager.GetActionRange(fallback) : 0;
@@ -238,7 +277,8 @@ internal sealed partial class WrathTankTargetAdapter : IDisposable
         var bestRank = default(WrathTankTargetRank);
         var rangedRank = default(WrathTankTargetRank);
         var eligible = 0;
-        var ui = moving ? UIState.Instance() : null;
+        var ui = moving || stanceActive ? UIState.Instance() : null;
+        var mayHaveOtherTank = stanceActive && MayHaveOtherPlayerTank(player);
         foreach (var candidate in binding.Candidates())
         {
             if (candidate is not { Address: not 0, IsTargetable: true, IsDead: false, CurrentHp: > 0 })
@@ -247,17 +287,22 @@ internal sealed partial class WrathTankTargetAdapter : IDisposable
             if (!float.IsFinite(distance))
                 continue;
 
-            var rank = moving ? Rank(candidate, player, ui, distance, now) : new(distance, 0, 0);
             var target = (GameObject*)candidate.Address;
-            if (CanReach(actionId, actionRange, distance, source, target) &&
-                (!checkAreaCount || binding.AreaCount(actionId, candidate, true) >= minimumAreaTargets))
+            var canUseAction = CanReach(actionId, actionRange, distance, source, target) &&
+                (!checkAreaCount || binding.AreaCount(actionId, candidate, true) >= minimumAreaTargets);
+            if (!canUseAction && fallbackRange <= 0)
+                continue;
+
+            var rank = Rank(candidate, player, ui, moving, stanceActive, mayHaveOtherTank, distance, now);
+            if (canUseAction)
             {
                 ++eligible;
                 if (best == null || rank.Precedes(bestRank))
                     (best, bestRank) = (candidate, rank);
             }
 
-            if (fallbackRange > 0 && (rangedBest == null || rank.Precedes(rangedRank)) &&
+            if (fallbackRange > 0 && (moving || rank.Priority > 0) &&
+                (rangedBest == null || rank.Precedes(rangedRank)) &&
                 CanReach(fallback, fallbackRange, distance, source, target))
                 (rangedBest, rangedRank) = (candidate, rank);
         }
@@ -296,37 +341,99 @@ internal sealed partial class WrathTankTargetAdapter : IDisposable
         _ => 0,
     };
 
-    private unsafe WrathTankTargetRank Rank(IBattleChara enemy, IBattleChara player, UIState* ui, float distance, long now)
+    private unsafe WrathTankTargetRank Rank(IBattleChara enemy, IBattleChara player, UIState* ui, bool moving,
+        bool stanceActive, bool mayHaveOtherTank, float distance, long now)
     {
-        var enmity = -1;
-        if (ui != null)
-        {
-            var haters = ui->Hater.Haters;
-            foreach (ref readonly var hater in haters[..Math.Clamp(ui->Hater.HaterCount, 0, haters.Length)])
-            {
-                if (hater.EntityId != enemy.EntityId)
-                    continue;
-                enmity = hater.Enmity;
-                break;
-            }
-        }
-
+        var enmity = ReadLocalEnmity(enemy.EntityId, ui);
         var engaged = (enemy.StatusFlags & StatusFlags.InCombat) != 0;
-        if (engaged && enmity is >= -1 and < 100 && enemy.TargetObjectId != player.GameObjectId &&
-            objects.SearchById(enemy.TargetObjectId) is ICharacter recipient && IsParty(recipient, ui))
-            return new(distance, 2, 0);
-        if (!engaged && enmity == -1)
+        var targetId = enemy.TargetObjectId;
+        if (!engaged && enmity == MissingEnmity && targetId is 0 or GameDefaultActionTarget)
             return new(distance, 1, 0);
+        if (!stanceActive || !engaged)
+            return new(distance, 0, 0);
 
-        var risk = enmity == 100 && enemy.TargetObjectId == player.GameObjectId &&
+        var confirmedLeader = ReadSelectedEnmityLeader(enemy.EntityId, ui);
+        if (targetId != player.GameObjectId && enmity is >= MissingEnmity and < 100 &&
+            objects.SearchById(targetId) is ICharacter { Address: not 0, IsDead: false, CurrentHp: > 0 } recipient &&
+            (recipient.StatusFlags & StatusFlags.InCombat) != 0 && IsParty(recipient, ui) &&
+            recipient.ClassJob is { IsValid: true, Value.Role: >= 2 and <= 4 } &&
+            (confirmedLeader == recipient.EntityId || (confirmedLeader == null && !mayHaveOtherTank && !enemy.IsCasting)))
+            return new(distance, 2, 0);
+
+        var risk = moving && enmity == 100 && targetId == player.GameObjectId &&
+            (confirmedLeader == null || confirmedLeader == player.EntityId) &&
             partyPressure.TryGetValue(enemy.GameObjectId, out var pressure) && now - pressure.LastHit <= PressureWindow
             ? pressure.PartyHits : 0;
         return new(distance, 0, risk);
     }
 
+    private static unsafe int ReadLocalEnmity(uint enemyId, UIState* ui)
+    {
+        if (ui == null)
+            return UnknownEnmity;
+        var entries = ui->Hater.Haters;
+        var count = ui->Hater.HaterCount;
+        if (count < 0 || count > entries.Length)
+            return UnknownEnmity;
+        foreach (ref readonly var entry in entries[..count])
+            if (entry.EntityId == enemyId)
+                return entry.Enmity is >= 0 and <= 100 ? entry.Enmity : UnknownEnmity;
+        return count < entries.Length ? MissingEnmity : UnknownEnmity;
+    }
+
+    private static unsafe uint? ReadSelectedEnmityLeader(uint enemyId, UIState* ui)
+    {
+        if (ui == null || ui->Hate.HateTargetId != enemyId)
+            return null;
+        var entries = ui->Hate.HateInfo;
+        var count = ui->Hate.HateArrayLength;
+        if (count == 0)
+            return null;
+        if (count < 0 || count > entries.Length)
+            return 0;
+
+        uint leader = 0;
+        var highest = 0;
+        foreach (ref readonly var entry in entries[..count])
+        {
+            if (entry.EntityId is 0 or 0xE0000000 || entry.Enmity < 0)
+                return 0;
+            if (entry.Enmity > highest)
+            {
+                (leader, highest) = (entry.EntityId, entry.Enmity);
+            }
+            else if (entry.Enmity == highest)
+                leader = 0;
+        }
+        return leader;
+    }
+
+    private unsafe bool MayHaveOtherPlayerTank(IBattleChara player)
+    {
+        var group = GroupManager.Instance();
+        if (group == null || group->MainGroup.IsAlliance)
+            return true;
+
+        var members = group->MainGroup.PartyMembers;
+        var count = group->MainGroup.MemberCount;
+        if (count > members.Length)
+            return true;
+        var jobs = data.GetExcelSheet<LuminaClassJob>();
+        foreach (ref readonly var member in members[..count])
+        {
+            if (member.EntityId == player.EntityId)
+                continue;
+            if (jobs?.GetRowOrDefault(member.ClassJob) is { Role: >= 2 and <= 4 })
+                continue;
+            if (objects.SearchByEntityId(member.EntityId) is not ICharacter { Address: not 0, IsDead: true })
+                return true;
+        }
+        return false;
+    }
+
     private static unsafe bool IsParty(ICharacter character, UIState* ui)
     {
-        if ((character.StatusFlags & StatusFlags.PartyMember) != 0)
+        if ((character.StatusFlags & (StatusFlags.PartyMember | StatusFlags.AllianceMember)) != 0)
             return true;
         if (ui == null || !ui->Buddy.DutyHelperInfo.HasHelpers || ui->Buddy.DutyHelperInfo.DutyHelpers == null)
             return false;
@@ -379,13 +486,20 @@ internal sealed partial class WrathTankTargetAdapter : IDisposable
     {
         internal Assembly Assembly { get; }
         internal Func<IEnumerable<IBattleChara>> Candidates { get; }
-        internal Func<IGameObject?, IGameObject?, float> Distance { get; }
+        internal Func<IGameObject, IGameObject, float> Distance { get; } = static (target, player) =>
+        {
+            var from = player.Position;
+            var to = target.Position;
+            var horizontal = Vector2.Distance(new(to.X, to.Z), new(from.X, from.Z));
+            return Math.Max(0f, horizontal - target.HitboxRadius - player.HitboxRadius);
+        };
         internal Func<uint, IGameObject?, bool, int> AreaCount { get; }
         internal Func<uint, bool, bool, bool> ActionReady { get; }
         internal Func<IBattleChara, bool> Invincible { get; }
         internal Func<IGameObject?, bool> HasLineOfSight { get; }
-        private readonly FieldInfo config;
-        private readonly PropertyInfo dpsMode;
+        private readonly FieldInfo? config;
+        private readonly PropertyInfo? dpsMode;
+        private Func<Enum?>? readPublicMode;
 
         internal WrathSelection(Assembly assembly)
         {
@@ -393,8 +507,6 @@ internal sealed partial class WrathTankTargetAdapter : IDisposable
             var dps = assembly.GetType("WrathCombo.AutoRotation.AutoRotationController+DPSTargeting", throwOnError: true)!;
             var functions = assembly.GetType("WrathCombo.CustomComboNS.Functions.CustomComboFunctions", throwOnError: true)!;
             Candidates = dps.GetProperty("BaseSelection")!.GetMethod!.CreateDelegate<Func<IEnumerable<IBattleChara>>>();
-            Distance = functions.GetMethod("GetTargetDistance", [typeof(IGameObject), typeof(IGameObject)])!
-                .CreateDelegate<Func<IGameObject?, IGameObject?, float>>();
             AreaCount = functions.GetMethod("NumberOfEnemiesInRange", [typeof(uint), typeof(IGameObject), typeof(bool)])!
                 .CreateDelegate<Func<uint, IGameObject?, bool, int>>();
             ActionReady = functions.GetMethod("ActionReady", [typeof(uint), typeof(bool), typeof(bool)])!
@@ -403,22 +515,47 @@ internal sealed partial class WrathTankTargetAdapter : IDisposable
             Invincible = statuses.GetMethod("get_IsInvincible", [typeof(IBattleChara)])!.CreateDelegate<Func<IBattleChara, bool>>();
             HasLineOfSight = functions.GetMethod("IsInLineOfSight", BindingFlags.Static | BindingFlags.NonPublic, [typeof(IGameObject)])!
                 .CreateDelegate<Func<IGameObject?, bool>>();
-            var controller = dps.DeclaringType!;
-            config = controller.GetField("cfg", BindingFlags.Public | BindingFlags.Static)!;
-            dpsMode = config.FieldType.GetProperty("DPSRotationMode")!;
+            var known = assembly.ManifestModule.ModuleVersionId == SupportedTankTargetModule;
+            if (assembly.GetName().Name != "WrathCombo" || (!known && !PluginCompatibility.MatchesMethods(assembly,
+                Candidates.Method, AreaCount.Method, ActionReady.Method, Invincible.Method, HasLineOfSight.Method)))
+                throw new InvalidOperationException("WrathCombo 的选敌或可攻击状态检查已变化。");
+            config = dps.DeclaringType!.GetField("cfg", BindingFlags.Public | BindingFlags.Static);
+            var fallback = config?.FieldType.GetProperty("DPSRotationMode");
+            if (fallback?.GetMethod is { } getter && (known || PluginCompatibility.MatchesMethods(assembly, getter)))
+                dpsMode = fallback;
         }
 
-        internal Enum? ReadDpsMode() => config.GetValue(null) is { } cfg ? (Enum?)dpsMode.GetValue(cfg) : null;
+        internal void BindModeReader(IDalamudPluginInterface pi)
+        {
+            try { readPublicMode = WrathApiContract.ForProvider(Assembly)?.CreateModeReader(pi); }
+            catch (Exception) { readPublicMode = null; }
+        }
+
+        internal Enum? ReadDpsMode() => readPublicMode?.Invoke() ??
+            (dpsMode != null && config?.GetValue(null) is { } cfg ? dpsMode.GetValue(cfg) as Enum : null);
     }
 
     private void Unbind()
     {
         Interlocked.CompareExchange(ref active, null, this);
+        provider = null;
+        ReleaseTankInvulnerabilityProtection();
+        ReleaseTargeting();
+    }
+
+    private void ReleaseTargeting()
+    {
+        ResetTwoEnemySelection();
         wrath = null;
         movingUntil = 0;
         partyPressure.Clear();
         wrathPausedForInvincibility = false;
         nextInvincibleCheck = 0;
+        RemoveSelectionPatches();
+    }
+
+    private void RemoveSelectionPatches()
+    {
         foreach (var patch in patches)
         {
             try { patch.Remove(); }

@@ -12,16 +12,21 @@ namespace LocalToolkit;
 
 internal sealed unsafe class BossTargetPriorityAdapter(IDalamudPluginInterface pi, IPluginLog log) : IDisposable
 {
-    private static readonly Guid BossMod75819 = new("d05a085a-f693-454f-bdc4-d5806adc302a");
-    private static readonly Guid[] SupportedModules =
-        [new("a39ad602-06fe-4b77-ac21-c2b918775787"), new("b3b2a890-5dbf-49a2-9327-d784998256c8"), BossMod75819];
+    private static readonly Guid[] LegacyModules =
+        [new("a39ad602-06fe-4b77-ac21-c2b918775787"), new("b3b2a890-5dbf-49a2-9327-d784998256c8")];
+    private static readonly Dictionary<Guid, string> ExecutorHashes = new()
+    {
+        [new("d05a085a-f693-454f-bdc4-d5806adc302a")] = "85970A4DDD13A533E73AAC6492CEC2652C6994C8066335B932C494FE9FB63CF2", // 7.5.8.19
+        [new("5765b9ff-037d-449b-8524-fd4bf527b26b")] = "8B4188EFFA15D1173966DF8484558CDBD9934CCABF0BC229561567792DC33DD1", // 7.5.8.23
+        [new("53eb154d-355b-4e6c-a422-13596c5c3a0d")] = "33B04FC749C64C52575953DE018A129DBDBBC59CC9B4EAD69317BA5495E89FE8", // 7.5.8.24
+    };
     private static readonly Guid HarmonyModule = new("dc2e7251-4b84-4883-90eb-eb05a041522c");
     private const string HarmonyHash = "FD77B88724F4104440DF0CF979A851D35EEC75EA3A7E86297D04ABE47C71AFF6";
-    private const string Executor75819Hash = "85970A4DDD13A533E73AAC6492CEC2652C6994C8066335B932C494FE9FB63CF2";
     private static readonly MethodInfo Prefix = typeof(BossTargetPriorityAdapter).GetMethod(
         nameof(AllowTargetWrite), BindingFlags.NonPublic | BindingFlags.Static)!;
     private static readonly MethodInfo ClearTranspiler = typeof(BossTargetPriorityAdapter).GetMethod(
         nameof(CreateClearTranspiler), BindingFlags.NonPublic | BindingFlags.Static)!;
+    private static Assembly? verifiedHarmony;
     private static bool suppressHardTarget;
 
     private (MethodInfo Setter, MethodInfo? Execute, object Harmony, MethodInfo Unpatch)? patch;
@@ -32,9 +37,22 @@ internal sealed unsafe class BossTargetPriorityAdapter(IDalamudPluginInterface p
 
     internal bool Ready => patchInstalled;
 
-    internal static bool Supports(Assembly assembly) => SupportedModules.Contains(assembly.ManifestModule.ModuleVersionId);
+    internal static bool KnownModule(Assembly assembly) =>
+        LegacyModules.Contains(assembly.ManifestModule.ModuleVersionId) ||
+        ExecutorHashes.ContainsKey(assembly.ManifestModule.ModuleVersionId);
 
-    internal static bool IsBossMod75819(Assembly assembly) => assembly.ManifestModule.ModuleVersionId == BossMod75819;
+    internal static bool LegacyModule(Assembly assembly) =>
+        LegacyModules.Contains(assembly.ManifestModule.ModuleVersionId);
+
+    internal static bool Supports(Assembly assembly)
+    {
+        if (KnownModule(assembly)) return true;
+        if (assembly.GetName().Name != "BossMod") return false;
+        var executor = assembly.GetType("BossMod.Interfaces.HintExecutor");
+        return executor?.GetMethod("Execute", BindingFlags.Instance | BindingFlags.Public, Type.EmptyTypes) is { } execute &&
+            FindSetter(executor, assembly.GetType("BossMod.Actor")) is { } setter &&
+            PluginCompatibility.MatchesMethods(assembly, setter, execute);
+    }
 
     internal string? Refresh()
     {
@@ -60,13 +78,13 @@ internal sealed unsafe class BossTargetPriorityAdapter(IDalamudPluginInterface p
 
                 if (!Supports(assembly))
                 {
-                    problem = "当前 BossMod 版本未验证，无法拦截其自动切换主目标。";
+                    problem = "BossMod 主目标接口不匹配，已暂停拦截自动切换主目标。";
                     continue;
                 }
 
                 InstallPatch(assembly);
                 problem = null;
-                log.Information("BossMod 主目标协调已就绪。");
+                log.Information("BossMod 主目标协调已就绪，验证方式 {Mode}。", KnownModule(assembly) ? "已测版本" : "方法指纹");
                 return problem;
             }
         }
@@ -87,26 +105,29 @@ internal sealed unsafe class BossTargetPriorityAdapter(IDalamudPluginInterface p
 
     internal void Release() => SetSuppression(false);
 
-    private void InstallPatch(Assembly bossMod)
-    {
-        var executor = bossMod.GetType("BossMod.Interfaces.HintExecutor", throwOnError: true)!;
-        var actor = bossMod.GetType("BossMod.Actor", throwOnError: true)!;
-        // Dalamud can resolve the native struct through a different assembly context for BossMod.
-        // The verified setter takes the slot address by value, regardless of that type identity.
-        var setter = executor.GetMethods(BindingFlags.Instance | BindingFlags.NonPublic).SingleOrDefault(method =>
+    // The slot's native struct may come from a separate Dalamud load context.
+    private static MethodInfo? FindSetter(Type executor, Type? actor) =>
+        executor.GetMethods(BindingFlags.Instance | BindingFlags.NonPublic).SingleOrDefault(method =>
             method.Name == "SetTarget" && method.ReturnType == typeof(void) &&
             method.GetParameters() is [var target, var slot] && target.ParameterType == actor &&
             slot.ParameterType.IsPointer && slot.ParameterType.FullName == typeof(GameObject**).FullName);
+
+    private void InstallPatch(Assembly bossMod)
+    {
+        var executor = bossMod.GetType("BossMod.Interfaces.HintExecutor", throwOnError: true)!;
+        var setter = FindSetter(executor, bossMod.GetType("BossMod.Actor", throwOnError: true));
         var bodySize = setter?.GetMethodBody()?.GetILAsByteArray()?.Length;
         if (setter == null || bodySize != 76)
             throw new InvalidOperationException($"BossMod 的选敌方法与已验证的结构不一致（{bodySize?.ToString() ?? "找不到签名"}）。");
 
         MethodInfo? execute = null;
-        if (IsBossMod75819(bossMod))
+        if (!LegacyModule(bossMod))
         {
             execute = executor.GetMethod("Execute", BindingFlags.Instance | BindingFlags.Public, Type.EmptyTypes);
             if (execute?.ReturnType != typeof(void) || execute.GetMethodBody()?.GetILAsByteArray() is not { } il ||
-                Convert.ToHexString(SHA256.HashData(il)) != Executor75819Hash)
+                !(ExecutorHashes.TryGetValue(bossMod.ManifestModule.ModuleVersionId, out var executorHash)
+                    ? Convert.ToHexString(SHA256.HashData(il)) == executorHash
+                    : bossMod.GetName().Name == "BossMod" && PluginCompatibility.MatchesMethods(bossMod, setter, execute)))
                 throw new InvalidOperationException("BossMod 的清除主目标指令与已验证的结构不一致。");
         }
 
@@ -133,6 +154,8 @@ internal sealed unsafe class BossTargetPriorityAdapter(IDalamudPluginInterface p
 
     internal static Assembly LoadVerifiedHarmony()
     {
+        // The default context is not collectible. Verify this same runtime assembly only once.
+        if (Volatile.Read(ref verifiedHarmony) is { } cached) return cached;
         var context = AssemblyLoadContext.Default;
         var assembly = context.Assemblies.SingleOrDefault(item => item.GetName().Name == "0Harmony");
         var directory = Path.GetDirectoryName(typeof(IDalamudPlugin).Assembly.Location);
@@ -151,6 +174,7 @@ internal sealed unsafe class BossTargetPriorityAdapter(IDalamudPluginInterface p
         assembly ??= context.LoadFromAssemblyPath(path);
         if (assembly.ManifestModule.ModuleVersionId != HarmonyModule)
             throw new InvalidOperationException("Harmony 加载标识与已验证的版本不一致。");
+        Volatile.Write(ref verifiedHarmony, assembly);
         return assembly;
     }
 

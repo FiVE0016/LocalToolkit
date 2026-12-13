@@ -23,6 +23,9 @@ public sealed class Plugin : IDalamudPlugin
     private readonly CabinetAutoStore? cabinetAutoStore;
     private readonly AutoPotionModule? autoPotion;
     private readonly IdleKeepAlive? idleKeepAlive;
+    private readonly SessionShortcuts? session;
+    private readonly BossModChinese? bossChinese;
+    private readonly PlayerUtilityModule? playerUtility;
     private readonly SheathedAutomationModule? sheathedAutomation;
     private readonly MovementCastModule? movementCast;
     private readonly bool ppmonCommand;
@@ -33,14 +36,25 @@ public sealed class Plugin : IDalamudPlugin
         IObjectTable objects, ITargetManager targets, IDataManager data,
         ICommandManager commands, IChatGui chat, IPluginLog log, IFramework framework,
         IAddonLifecycle lifecycle, IGameGui gameGui, IClientState clientState, ICondition condition, ISigScanner scanner,
-        IGameConfig gameConfig)
+        IGameConfig gameConfig, IKeyState keys)
     {
         this.commands = commands;
         var preferences = new ToolboxPreferences(LoadPreferences(pi, log), pi.SavePluginConfig);
+        try { bossChinese = new BossModChinese(preferences, pi, framework, log); }
+        catch (Exception error) { log.Warning(error, "BossMod 中文界面未加载。"); }
+        try
+        {
+            session = new SessionShortcuts(preferences, pi.Reason, framework, clientState, condition, gameGui, lifecycle, data, keys, log);
+        }
+        catch (Exception ex)
+        {
+            log.Warning(ex, "LocalToolkit: 启动与退出功能加载失败，保留游戏默认流程。");
+        }
         var incomingAutoTarget = new IncomingAutoTargetModule(gameConfig, framework, clientState, log);
         try
         {
-            sheathedAutomation = new SheathedAutomationModule(pi, preferences, framework, clientState, condition, objects, log);
+            sheathedAutomation = new SheathedAutomationModule(pi, preferences, framework, clientState, condition, objects, log,
+                () => targetPriority?.HasManualAttackTarget() == true);
         }
         catch (Exception ex)
         {
@@ -201,9 +215,18 @@ public sealed class Plugin : IDalamudPlugin
         }
         try
         {
+            playerUtility = new PlayerUtilityModule(preferences, framework, clientState, condition, objects, log);
+        }
+        catch (Exception ex)
+        {
+            log.Warning(ex, "LocalToolkit: 盾姿与冲刺启动失败");
+        }
+        try
+        {
             windowManager = new WindowManagerModule(pi, commands, log, framework, clientState, interop,
-                installerIcons => MaintenancePanel.DrawMaintenance(retry, iconFix, squadron, installerIcons, idleKeepAlive),
-                () => MaintenancePanel.DrawCombat(targetPriority, sheathedAutomation, incomingAutoTarget, movementCast, wrathTankTarget),
+                installerIcons => MaintenancePanel.DrawMaintenance(retry, iconFix, squadron, installerIcons, idleKeepAlive, session, bossChinese),
+                () => MaintenancePanel.DrawCombat(targetPriority, sheathedAutomation, incomingAutoTarget, movementCast, wrathTankTarget,
+                    playerUtility),
                 () => MaintenancePanel.DrawItems(autoPotion, glamourOutfits, cabinetAutoStore));
         }
         catch (Exception ex)
@@ -230,6 +253,8 @@ public sealed class Plugin : IDalamudPlugin
 
     public void Dispose()
     {
+        bossChinese?.Dispose();
+        session?.Dispose();
         if (ppmonCommand)
             commands.RemoveHandler("/ppmon");
         if (repoautoCommand)
@@ -237,6 +262,7 @@ public sealed class Plugin : IDalamudPlugin
         if (iconfixCommand)
             commands.RemoveHandler("/iconfix");
         windowManager?.Dispose();
+        playerUtility?.Dispose();
         idleKeepAlive?.Dispose();
         autoPotion?.Dispose();
         cabinetAutoStore?.Dispose();

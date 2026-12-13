@@ -68,7 +68,8 @@ internal sealed unsafe class WrathActionTargetAdapter(IDalamudPluginInterface pi
             var target = wrath.GetType("WrathCombo.Data.ActionWatching", throwOnError: true)!.GetMethod(
                 "UseActionDetour", BindingFlags.NonPublic | BindingFlags.Static)!;
             var body = target.GetMethodBody();
-            var updated = wrath.ManifestModule.ModuleVersionId == UpdatedWrathModule;
+            // Unknown builds are only admitted when the complete modern detour matches.
+            var updated = wrath.ManifestModule.ModuleVersionId != WrathModule;
             if (body?.GetILAsByteArray()?.Length != (updated ? 2022 : 1968) ||
                 (!updated && body.LocalVariables[2].LocalType != typeof(uint)) ||
                 !target.GetParameters().Select(parameter => parameter.ParameterType).SequenceEqual(
@@ -96,8 +97,17 @@ internal sealed unsafe class WrathActionTargetAdapter(IDalamudPluginInterface pi
 
     internal void Release() => Interlocked.CompareExchange(ref active, null, this);
 
-    internal static bool Supports(Assembly assembly) => assembly.GetName().Name == "WrathCombo" &&
+    internal static bool KnownModule(Assembly assembly) => assembly.GetName().Name == "WrathCombo" &&
         (assembly.ManifestModule.ModuleVersionId == WrathModule || assembly.ManifestModule.ModuleVersionId == UpdatedWrathModule);
+
+    internal static bool Supports(Assembly assembly)
+    {
+        if (KnownModule(assembly)) return true;
+        if (assembly.GetName().Name != "WrathCombo") return false;
+        var target = assembly.GetType("WrathCombo.Data.ActionWatching")?.GetMethod(
+            "UseActionDetour", BindingFlags.NonPublic | BindingFlags.Static);
+        return target != null && PluginCompatibility.MatchesMethods(assembly, target);
+    }
 
     private static DynamicMethod CreateTranspiler(MethodBase original)
     {
@@ -107,7 +117,7 @@ internal sealed unsafe class WrathActionTargetAdapter(IDalamudPluginInterface pi
             typeof(WrathActionTargetAdapter).Module, skipVisibility: true);
         var il = method.GetILGenerator();
         il.Emit(OpCodes.Ldarg_0);
-        il.Emit(original.Module.ModuleVersionId == UpdatedWrathModule ? OpCodes.Ldc_I4_1 : OpCodes.Ldc_I4_0);
+        il.Emit(original.Module.ModuleVersionId == WrathModule ? OpCodes.Ldc_I4_0 : OpCodes.Ldc_I4_1);
         il.Emit(OpCodes.Call, Rewrite);
         il.Emit(OpCodes.Castclass, instructions);
         il.Emit(OpCodes.Ret);
@@ -146,7 +156,8 @@ internal sealed unsafe class WrathActionTargetAdapter(IDalamudPluginInterface pi
         uint routeId, bool* areaTargeted, object? actionState)
     {
         var adapter = Volatile.Read(ref active);
-        var resolved = type == ActionType.Action && actionState != null && adapter?.resolvedAction?.GetValue(actionState) is uint id ? id : 0;
+        var resolved = type == ActionType.Action && actionState != null && adapter?.resolvedAction is { } field &&
+            field.DeclaringType?.IsInstanceOfType(actionState) == true && field.GetValue(actionState) is uint id ? id : 0;
         return RouteThenInvoke(original, manager, type, actionId, targetId, extraParam, mode, routeId, areaTargeted, resolved);
     }
 
@@ -156,21 +167,22 @@ internal sealed unsafe class WrathActionTargetAdapter(IDalamudPluginInterface pi
         uint routeId, bool* areaTargeted, uint adjustedId)
     {
         var adapter = Volatile.Read(ref active);
-        if (adapter != null && type == ActionType.Action && adjustedId is > 0 and < 1_000_000 &&
-            (adapter.useManualRoute && adapter.route.HasFunction || adapter.finalAttack != null) && IsAutomaticWrathCall())
+        if (adapter?.patch is { Installed: true } patch && type == ActionType.Action && adjustedId is > 0 and < 1_000_000)
         {
             try
             {
-                var routed = adapter.useManualRoute && adapter.route.HasFunction
-                    ? adapter.route.InvokeFunc(adjustedId, targetId, false, default)
-                    : targetId;
-                if (routed == ulong.MaxValue || adapter.finalAttack?.Invoke(adjustedId, routed) == false)
+                var useRoute = adapter.useManualRoute && adapter.route.HasFunction;
+                if ((useRoute || adapter.finalAttack != null) && IsAutomaticWrathCall(patch.Assembly))
                 {
-                    if (areaTargeted != null)
-                        *areaTargeted = false;
-                    return false;
+                    var routed = useRoute ? adapter.route.InvokeFunc(adjustedId, targetId, false, default) : targetId;
+                    if (routed == ulong.MaxValue || adapter.finalAttack?.Invoke(adjustedId, routed) == false)
+                    {
+                        if (areaTargeted != null)
+                            *areaTargeted = false;
+                        return false;
+                    }
+                    targetId = routed;
                 }
-                targetId = routed;
             }
             catch (Exception error) { adapter.Warn(error); }
         }
@@ -178,7 +190,7 @@ internal sealed unsafe class WrathActionTargetAdapter(IDalamudPluginInterface pi
         return original(manager, type, actionId, targetId, extraParam, mode, routeId, areaTargeted);
     }
 
-    private static bool IsAutomaticWrathCall()
+    private static bool IsAutomaticWrathCall(Assembly provider)
     {
         foreach (var frame in new StackTrace(false).GetFrames())
         {
@@ -191,7 +203,7 @@ internal sealed unsafe class WrathActionTargetAdapter(IDalamudPluginInterface pi
                     "PreEmptiveHot" or "PreEmptiveShield" or "RezParty" or "CleanseParty" or "UpdateKardiaTarget") => true,
                 _ => false,
             };
-            if (automatic && Supports(type!.Assembly))
+            if (automatic && type!.Assembly == provider)
                 return true;
         }
         return false;
@@ -221,10 +233,10 @@ internal sealed unsafe class WrathActionTargetAdapter(IDalamudPluginInterface pi
     }
 }
 
-internal sealed class TargetHarmonyPatch(MethodInfo target, MethodInfo callback, string owner)
+internal sealed class TargetHarmonyPatch(MethodBase target, MethodInfo callback, string owner)
 {
     private static readonly Guid HarmonyModule = new("dc2e7251-4b84-4883-90eb-eb05a041522c");
-    private (object Harmony, MethodInfo Unpatch)? binding;
+    private (object Harmony, MethodInfo Unpatch, MethodInfo? Finalizer)? binding;
 
     internal Assembly Assembly => target.DeclaringType!.Assembly;
     internal bool Installed { get; private set; }
@@ -232,7 +244,13 @@ internal sealed class TargetHarmonyPatch(MethodInfo target, MethodInfo callback,
     internal static Assembly GetAssembly() => AssemblyLoadContext.Default.Assemblies.Single(
         assembly => assembly.GetName().Name == "0Harmony" && assembly.ManifestModule.ModuleVersionId == HarmonyModule);
 
-    internal void Install(bool asTranspiler = false)
+    internal void Install(bool asTranspiler = false) => InstallCore(asTranspiler, asPostfix: false, finalizer: null);
+
+    internal void InstallPostfix() => InstallCore(asTranspiler: false, asPostfix: true, finalizer: null);
+
+    internal void InstallScoped(MethodInfo finalizer) => InstallCore(asTranspiler: false, asPostfix: false, finalizer);
+
+    private void InstallCore(bool asTranspiler, bool asPostfix, MethodInfo? finalizer)
     {
         var assembly = BossTargetPriorityAdapter.LoadVerifiedHarmony();
 
@@ -242,10 +260,17 @@ internal sealed class TargetHarmonyPatch(MethodInfo target, MethodInfo callback,
         var unpatch = harmonyType.GetMethod("Unpatch", [typeof(MethodBase), typeof(MethodInfo)])!;
         var install = harmonyType.GetMethod("Patch", [typeof(MethodBase), methodType, methodType, methodType, methodType])!;
         var patchMethod = Activator.CreateInstance(methodType, callback);
-        binding = (harmony, unpatch);
+        binding = (harmony, unpatch, finalizer);
         try
         {
-            install.Invoke(harmony, [target, asTranspiler ? null : patchMethod, null, asTranspiler ? patchMethod : null, null]);
+            install.Invoke(harmony,
+            [
+                target,
+                asTranspiler || asPostfix ? null : patchMethod,
+                asPostfix ? patchMethod : null,
+                asTranspiler ? patchMethod : null,
+                finalizer == null ? null : Activator.CreateInstance(methodType, finalizer),
+            ]);
             Installed = true;
         }
         catch
@@ -260,7 +285,12 @@ internal sealed class TargetHarmonyPatch(MethodInfo target, MethodInfo callback,
         Installed = false;
         if (binding is not { } current)
             return;
-        current.Unpatch.Invoke(current.Harmony, [target, callback]);
+        try { current.Unpatch.Invoke(current.Harmony, [target, callback]); }
+        finally
+        {
+            if (current.Finalizer is { } finalizer)
+                current.Unpatch.Invoke(current.Harmony, [target, finalizer]);
+        }
         binding = null;
     }
 }

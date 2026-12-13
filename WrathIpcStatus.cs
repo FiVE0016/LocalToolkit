@@ -59,13 +59,21 @@ internal sealed class WrathIpcStatus : IDisposable
         }
     }
 
-    private bool IsActive(Session current) => pi.GetPlugin(current.Assembly) is { IsLoaded: true } &&
-        ReferenceEquals(current.Helper, current.Bindings.ReadHelper());
+    private bool IsActive(Session current)
+    {
+        try
+        {
+            return pi.GetPlugin(current.Assembly) is { IsLoaded: true } &&
+                ReferenceEquals(current.Helper, current.Bindings.ReadHelper());
+        }
+        catch (Exception) { return false; } // Provider is being unloaded or replaced.
+    }
 
     private void Attach()
     {
-        var assembly = AppDomain.CurrentDomain.GetAssemblies().FirstOrDefault(candidate =>
-            WrathActionTargetAdapter.Supports(candidate) && pi.GetPlugin(candidate) is { IsLoaded: true });
+        // A change to the combat detour does not change the IPC status contract.
+        var assembly = AppDomain.CurrentDomain.GetAssemblies().SingleOrDefault(candidate =>
+            candidate.GetName().Name == "WrathCombo" && pi.GetPlugin(candidate) is { IsLoaded: true });
         if (assembly == null)
             return;
 
@@ -178,7 +186,7 @@ internal sealed class WrathIpcStatus : IDisposable
             var leasing = assembly.GetType(Root + "Leasing", throwOnError: true)!;
             var getter = helper.GetProperty("IPCEnabled", Instance)?.GetMethod;
             var length = getter?.GetMethodBody()?.GetILAsByteArray()?.Length;
-            if (!WrathActionTargetAdapter.Supports(assembly) || getter?.ReturnType != typeof(bool) ||
+            if (assembly.GetName().Name != "WrathCombo" || getter?.ReturnType != typeof(bool) ||
                 (length != 202 && !(assembly.ManifestModule.ModuleVersionId == OlderModule && length == 370)) ||
                 helper.GetField("IPCStatusEndpoint", Static)?.GetRawConstantValue() is not string endpoint ||
                 endpoint != VerifiedEndpoint)
@@ -186,7 +194,9 @@ internal sealed class WrathIpcStatus : IDisposable
 
             var suspend = leasing.GetMethods(Instance).Single(method => method.Name == "SuspendLeases");
             var parameters = suspend.GetParameters();
-            if (suspend.ReturnType != typeof(void) || parameters.Length != 1 ||
+            if ((!WrathActionTargetAdapter.KnownModule(assembly) &&
+                 !PluginCompatibility.MatchesMethods(assembly, getter, suspend)) ||
+                suspend.ReturnType != typeof(void) || parameters.Length != 1 ||
                 Nullable.GetUnderlyingType(parameters[0].ParameterType)?.FullName != "WrathCombo.API.Enum.CancellationReason")
                 throw new InvalidOperationException("WrathCombo 租约暂停接口与已验证版本不一致。");
 

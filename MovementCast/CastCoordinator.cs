@@ -135,7 +135,7 @@ internal sealed unsafe class CastCoordinator : IDisposable
             if (!enabled() || !sampling || type != ActionType.Action || !framework.IsInFrameworkUpdateThread) return false;
             ObserveCast(manager, now);
             if (!window.HasRestriction(now) && now >= retries.LatestHoldUntil) return false;
-            var source = confirmedSource ?? AutomaticSource.Identify();
+            var source = confirmedSource ?? targetGuard.IdentifySource();
             if (source == null) return false;
             int ms = CastTiming.GetMilliseconds(manager, type, id, adjust);
             if (ms <= 0) return false;
@@ -176,7 +176,7 @@ internal sealed unsafe class CastCoordinator : IDisposable
         try
         {
             if (watch && result && self->LastUsedActionSequence != sequence && self->CastActionId == id &&
-                self->CastTimeTotal - self->CastTimeElapsed >= 0.8f && AutomaticSource.Identify() is { } source)
+                self->CastTimeTotal - self->CastTimeElapsed >= 0.8f && targetGuard.IdentifySource() is { } source)
                 retries.Start(source, id, self->LastUsedActionSequence, Environment.TickCount64, (int)(self->CastTimeTotal * 1000));
         }
         catch (Exception ex) { ReportError(ex); }

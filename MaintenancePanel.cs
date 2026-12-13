@@ -7,7 +7,8 @@ namespace LocalToolkit;
 internal static class MaintenancePanel
 {
     internal static void DrawCombat(TargetPriorityModule? targetPriority, SheathedAutomationModule? sheathedAutomation,
-        IncomingAutoTargetModule incomingAutoTarget, MovementCastModule? movementCast, WrathTankTargetAdapter? wrathTankTarget)
+        IncomingAutoTargetModule incomingAutoTarget, MovementCastModule? movementCast, WrathTankTargetAdapter? wrathTankTarget,
+        PlayerUtilityModule? playerUtility)
     {
         if (ImGui.CollapsingHeader("受击选敌"))
         {
@@ -84,12 +85,12 @@ internal static class MaintenancePanel
             }
         }
 
-        if (ImGui.CollapsingHeader("坦克移动选敌"))
+        if (ImGui.CollapsingHeader("坦克仇恨与移动选敌"))
         {
             if (wrathTankTarget != null)
             {
                 var enabled = wrathTankTarget.Enabled;
-                if (ImGui.Checkbox("移动时补仇恨和远程输出", ref enabled))
+                if (ImGui.Checkbox("盾姿开启时优先补仇恨", ref enabled))
                     wrathTankTarget.SetEnabled(enabled);
                 ToolboxHelp.Inline(ToolboxHelp.WrathTankTarget);
                 ImGui.TextWrapped(wrathTankTarget.Status);
@@ -98,6 +99,42 @@ internal static class MaintenancePanel
             {
                 ImGui.TextWrapped("坦克移动选敌未加载，请查看卫月日志。");
                 ToolboxHelp.Inline(ToolboxHelp.WrathTankTarget);
+            }
+        }
+
+        if (playerUtility != null && ImGui.CollapsingHeader("盾姿与冲刺"))
+        {
+            var enterDuty = playerUtility.AutoTankStance;
+            if (ImGui.Checkbox("坦克进入 PvE 副本时自动开盾姿", ref enterDuty))
+                playerUtility.SetAutoTankStance(enterDuty);
+            var sprint = playerUtility.AutoSprint;
+            if (ImGui.Checkbox("PvE 冲刺可用时自动使用", ref sprint))
+                playerUtility.SetAutoSprint(sprint);
+            var sheathedOnly = playerUtility.SprintOnlyWhenSheathed;
+            ImGui.BeginDisabled(!sprint);
+            if (ImGui.Checkbox("仅在收刀状态下自动冲刺", ref sheathedOnly))
+                playerUtility.SetSprintOnlyWhenSheathed(sheathedOnly);
+            ImGui.EndDisabled();
+        }
+
+        if (ImGui.CollapsingHeader("辅助无敌"))
+        {
+            if (targetPriority != null)
+            {
+                var reserve = targetPriority.ReserveTankInvulnerability;
+                if (ImGui.Checkbox("把四坦无敌留给手动施放", ref reserve))
+                    targetPriority.SetReserveTankInvulnerability(reserve);
+                ImGui.TextWrapped("适用于已适配的 WrathCombo 和 BossMod 自动循环。自动救命需要结算前可确认的致死伤害数据。");
+                if (reserve)
+                {
+                    var wrathStatus = wrathTankTarget?.TankInvulnerabilityProtectionReady == true ? "已接入" : "未接入";
+                    var bossStatus = targetPriority.TankInvulnerabilityBossReady ? "已接入" : "未接入";
+                    ImGui.TextUnformatted($"WrathCombo {wrathStatus} · BossMod {bossStatus}");
+                }
+            }
+            else
+            {
+                ImGui.TextWrapped("辅助无敌未加载，请查看卫月日志。");
             }
         }
 
@@ -113,6 +150,7 @@ internal static class MaintenancePanel
                 if (ImGui.Checkbox("视线受阻时自动接近", ref approach))
                     wrathTankTarget.SetApproach(approach);
                 ToolboxHelp.Inline(ToolboxHelp.BlockedSight);
+                DrawTwoEnemyMode(wrathTankTarget);
                 ImGui.TextWrapped(wrathTankTarget.Status);
             }
             else
@@ -121,6 +159,28 @@ internal static class MaintenancePanel
             }
         }
 
+    }
+
+    private static void DrawTwoEnemyMode(WrathTankTargetAdapter adapter)
+    {
+        var current = adapter.TwoEnemyMode;
+        var label = current switch
+        {
+            TwoEnemySingleTargetMode.Nearest => "打最近的敌人",
+            TwoEnemySingleTargetMode.LowestHp => "打剩余 HP 最少的敌人",
+            _ => "关闭",
+        };
+        if (ImGui.BeginCombo("两只敌人持续 5 秒后切单体", label))
+        {
+            if (ImGui.Selectable("关闭", current == TwoEnemySingleTargetMode.Off))
+                adapter.SetTwoEnemyMode(TwoEnemySingleTargetMode.Off);
+            if (ImGui.Selectable("打最近的敌人", current == TwoEnemySingleTargetMode.Nearest))
+                adapter.SetTwoEnemyMode(TwoEnemySingleTargetMode.Nearest);
+            if (ImGui.Selectable("打剩余 HP 最少的敌人", current == TwoEnemySingleTargetMode.LowestHp))
+                adapter.SetTwoEnemyMode(TwoEnemySingleTargetMode.LowestHp);
+            ImGui.EndCombo();
+        }
+        ImGui.TextWrapped("WrathCombo 自动循环只统计可攻击且非无敌的敌人。坦克还需确认两只怪的仇恨都在自己身上。");
     }
 
     internal static void DrawItems(AutoPotionModule? autoPotion, GlamourOutfitModule? glamourOutfits,
@@ -185,8 +245,35 @@ internal static class MaintenancePanel
     }
 
     internal static void DrawMaintenance(RetryModule? retry, IconFixModule? icons, SquadronHide? squadron,
-        InstallerIconRepair installerIcons, IdleKeepAlive? idle)
+        InstallerIconRepair installerIcons, IdleKeepAlive? idle, SessionShortcuts? session, BossModChinese? bossChinese)
     {
+        if (bossChinese != null && ImGui.CollapsingHeader("BossMod 中文界面"))
+        {
+            var enabled = bossChinese.Enabled;
+            if (ImGui.Checkbox("汉化 BossMod 的设置和常用界面", ref enabled))
+                bossChinese.SetEnabled(enabled);
+            ImGui.TextWrapped(bossChinese.Status);
+            ImGui.TextWrapped("仅替换显示文字，预设名称、命令和配置保持原样。未收录的文字显示原文。");
+        }
+
+        if (ImGui.CollapsingHeader("启动与退出"))
+        {
+            if (session != null)
+            {
+                var skipIntro = session.SkipIntro;
+                if (ImGui.Checkbox("启动时跳过开屏并进入选角界面", ref skipIntro))
+                    session.SetSkipIntro(skipIntro);
+                ImGui.TextWrapped("仅在游戏启动时操作一次，保留选角和登录提示。按住 Shift 可临时跳过自动操作。");
+                var skipCountdown = session.SkipCountdown;
+                if (ImGui.Checkbox("确认退出游戏后跳过 20 秒倒计时", ref skipCountdown))
+                    session.SetSkipCountdown(skipCountdown);
+                ImGui.TextWrapped("保留退出确认。返回标题画面、战斗中、副本内和排队时沿用原流程。");
+                ImGui.TextWrapped(session.Status);
+            }
+            else
+                ImGui.TextWrapped("启动与退出功能未加载，请查看卫月日志。");
+        }
+
         if (idle != null && ImGui.CollapsingHeader("防挂机登出"))
         {
             var enabled = idle.Enabled;

@@ -82,7 +82,8 @@ internal sealed class TargetPriorityModule : IDisposable
         adapters = new TargetPriorityAdapters(pi, log, wrathIpcAvailability);
         bossTarget = new BossTargetPriorityAdapter(pi, log);
         bossRotation = new BossRotationTargetAdapter(pi, log, Capturing, EffectiveActionTarget, RouteBossAction, delayBossAction,
-            combatAssistanceEnabled, pauseForInvincibility, routeAutomaticAttack);
+            combatAssistanceEnabled, pauseForInvincibility, routeAutomaticAttack,
+            reserveTankInvulnerability: () => gameReady && framework.IsInFrameworkUpdateThread && ReserveTankInvulnerability);
         wrathAction = new WrathActionTargetAdapter(pi, log, allowFinalWrathAttack);
         dutyActions = new AutoDutyTargetPriorityAdapter(pi, log, client, objects, Capturing, TryUseRequiredRouteAction);
         actionGuardReady = pi.GetIpcSubscriber<bool>("MovementCastCoordinator.ManualTargetGuard.RoutingReady");
@@ -94,7 +95,7 @@ internal sealed class TargetPriorityModule : IDisposable
         try
         {
             input = new ManualTargetInput(lifecycle, scanner, interop, framework, log, Capturing, AllowChange, ApplyManualInput,
-                automationPaused, IsBorrowerActive, ApplyBorrowedTarget, () => state.Borrowed == null);
+                automationPaused, IsBorrowerActive, ApplyBorrowedTarget, () => state.Borrowed == null, pi);
             log.Information("手动目标优先的目标输入接口已就绪。");
         }
         catch (Exception error)
@@ -129,9 +130,21 @@ internal sealed class TargetPriorityModule : IDisposable
 
     internal bool Enabled => enabled;
     internal bool UnlockOnTargetDeath => preferences.Current.UnlockOnTargetDeath;
+    internal bool ReserveTankInvulnerability => preferences.Current.ReserveTankInvulnerability;
+    internal bool TankInvulnerabilityBossReady => bossRotation.TankInvulnerabilityReady;
     internal string Status => status;
     internal bool HasBorrowedTarget() => state.Borrowed is { } borrowed && IsBorrowerActive(borrowed.Owner);
     internal ulong ManualCombatLock() => enabled && !disposed && !HasBorrowedTarget() ? state.Locked : 0;
+
+    internal bool HasManualAttackTarget()
+    {
+        if (!gameReady)
+            return false;
+        var id = ManualCombatLock();
+        return id != 0 && objects.SearchById(id) is IBattleChara
+            { Address: not 0, IsTargetable: true, IsDead: false, CurrentHp: > 0 } enemy &&
+            (enemy.StatusFlags & StatusFlags.Hostile) != 0;
+    }
 
     internal bool HasProtectedTarget() => enabled && (state.Visible != 0 || (targets.Target != null &&
         (IsBorrowerActive(TargetBorrower.Lifestream) || IsBorrowerActive(TargetBorrower.Questionable))));
@@ -154,6 +167,13 @@ internal sealed class TargetPriorityModule : IDisposable
 
     internal void SetUnlockOnTargetDeath(bool value) =>
         OnFramework(() => preferences.Update(config => config.UnlockOnTargetDeath = value));
+
+    internal void SetReserveTankInvulnerability(bool value) => OnFramework(() =>
+    {
+        preferences.Update(config => config.ReserveTankInvulnerability = value);
+        nextCheck = 0;
+        log.Information("[辅助无敌] 无敌技能保留{State}。", value ? "已启用" : "已关闭");
+    });
 
     internal void LockCurrent() => OnFramework(() =>
     {
@@ -267,7 +287,8 @@ internal sealed class TargetPriorityModule : IDisposable
 
             if (!enabled)
             {
-                if (gameReady && (castCoordinationEnabled() || combatAssistanceEnabled?.Invoke() == true)) bossRotation.Refresh();
+                if (gameReady && (ReserveTankInvulnerability || castCoordinationEnabled() || combatAssistanceEnabled?.Invoke() == true))
+                    bossRotation.Refresh();
                 RefreshWrathAction(manualRoute: false);
                 status = "手动目标优先已关闭。";
                 return;

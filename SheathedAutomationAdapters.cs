@@ -10,17 +10,17 @@ internal sealed class SheathedAutomationAdapters(IDalamudPluginInterface pi, IPl
     private const BindingFlags PrivateInstance = BindingFlags.Instance | BindingFlags.NonPublic;
     private const string HarmonyOwner = "local.localtoolkit.sheathed-automation";
     private static readonly string[] Supported = ["BossMod", "WrathCombo"];
-    private static readonly string[] DutyNavigationHelpers =
-        ["GotoHelper", "GotoInnHelper", "GotoBarracksHelper", "GotoHousingHelper", "MapHelper"];
     private static SheathedAutomationAdapters? current;
     private readonly Func<bool> isPaused = paused;
     private readonly Dictionary<string, List<TargetHarmonyPatch>> patches = new(StringComparer.Ordinal);
-    private DutyBinding? duty;
+    private DutyActivity? duty;
     private BossBinding? boss;
     private bool dutyKnown;
     private long nextCheck;
     private long nextWarning;
     private string? issue;
+
+    internal IFramework? DutyFramework { get; init; }
 
     internal bool TryReadDutyActivity(out bool routeRunning, out bool navigationRunning)
     {
@@ -30,12 +30,10 @@ internal sealed class SheathedAutomationAdapters(IDalamudPluginInterface pi, IPl
         if (duty == null) return true;
         try
         {
-            if (duty.Plugin.GetValue(null) is not { } plugin) return false;
-            var stage = Convert.ToInt32(duty.Stage.GetValue(plugin));
-            var flags = Convert.ToInt32(duty.States.GetValue(plugin));
-            routeRunning = IsRunningDuty(stage, flags);
-            navigationRunning = !routeRunning && duty.NavigationStates.Any(state => Convert.ToInt32(state.GetValue(null)) == 1);
-            return true;
+            var activity = duty.Read(DutyFramework?.LastUpdateUTC ?? default);
+            routeRunning = activity == DutyActivity.State.Route;
+            navigationRunning = activity == DutyActivity.State.Navigation;
+            return activity != DutyActivity.State.Unknown;
         }
         catch (Exception error)
         {
@@ -43,10 +41,6 @@ internal sealed class SheathedAutomationAdapters(IDalamudPluginInterface pi, IPl
             return false;
         }
     }
-
-    // AutoDuty exposes separate route and loop flags. Paused and Stopped override either.
-    internal static bool IsRunningDuty(int stage, int flags) => stage is not (0 or 7) && (flags & 4) == 0 &&
-                                                               (stage == 3 || (flags & 3) != 0);
 
     internal string? Refresh()
     {
@@ -65,8 +59,8 @@ internal sealed class SheathedAutomationAdapters(IDalamudPluginInterface pi, IPl
         RefreshDuty(autoDuty);
 
         var problems = new List<string>();
-        if (!dutyKnown && autoDuty != null)
-            problems.Add($"AutoDuty {autoDuty.GetName().Version} 的跑本和寻路状态暂不可用。");
+        if (autoDuty != null && (!dutyKnown || duty is { Complete: false }))
+            problems.Add("AutoDuty 状态接口不完整，无法判断时暂不暂停或接管移动。");
         foreach (var name in Supported)
         {
             var assembly = loaded.FirstOrDefault(candidate => candidate.GetName().Name == name);
@@ -77,12 +71,6 @@ internal sealed class SheathedAutomationAdapters(IDalamudPluginInterface pi, IPl
                 patches.Remove(name);
             }
             if (assembly == null) continue;
-            if (!(name == "BossMod" ? BossTargetPriorityAdapter.Supports(assembly) : WrathActionTargetAdapter.Supports(assembly)))
-            {
-                problems.Add(name + " 版本未适配。");
-                continue;
-            }
-
             var installing = new List<TargetHarmonyPatch>();
             try
             {
@@ -94,7 +82,7 @@ internal sealed class SheathedAutomationAdapters(IDalamudPluginInterface pi, IPl
             catch (Exception error)
             {
                 Remove(installing);
-                problems.Add(name + " 暂停接口不可用。");
+                problems.Add(name + " 收刀暂停接口不匹配，其他插件独立运行。");
                 Warn(error, "无法启用 " + name + " 的收刀暂停接口。");
             }
         }
@@ -110,27 +98,17 @@ internal sealed class SheathedAutomationAdapters(IDalamudPluginInterface pi, IPl
             dutyKnown = true;
             return;
         }
-        if (duty?.Type.Assembly == assembly) return;
+        if (duty?.Assembly == assembly) return;
         duty = null;
         dutyKnown = false;
-        if (!AutoDutyTargetPriorityAdapter.Supports(assembly)) return;
-        var type = assembly.GetType("AutoDuty.AutoDuty", throwOnError: true)!;
-        var plugin = type.GetProperty("Plugin", BindingFlags.Static | BindingFlags.NonPublic);
-        var stage = type.GetProperty("Stage", PrivateInstance);
-        var states = type.GetProperty("States", PrivateInstance);
-        if (plugin == null || stage == null || states == null) return;
-        var navigationStates = new List<FieldInfo>(DutyNavigationHelpers.Length);
-        const BindingFlags stateFlags = BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.DeclaredOnly;
-        foreach (var name in DutyNavigationHelpers)
+        try
         {
-            var helper = assembly.GetType("AutoDuty.Helpers." + name);
-            var state = helper?.GetField("State", stateFlags) ?? helper?.BaseType?.GetField("State", stateFlags);
-            if (state?.FieldType.FullName != "AutoDuty.Data.Enums+ActionState") return;
-            navigationStates.Add(state);
+            duty = new DutyActivity(assembly, pi, Warn);
+            dutyKnown = true;
+            log.Information("AutoDuty {Version} 收刀例外使用公开状态接口，暂停与移动补充检测完整 {Complete}。",
+                assembly.GetName().Version?.ToString() ?? "未知", duty.Complete);
         }
-        duty = new(type, plugin, stage, states, navigationStates.ToArray());
-        dutyKnown = true;
-        log.Information("AutoDuty {Version} 的收刀暂停例外已就绪。", assembly.GetName().Version?.ToString() ?? "未知");
+        catch (Exception error) { Warn(error, "暂时无法连接 AutoDuty 状态接口。"); }
     }
 
     private void Bind(string name, Assembly assembly, List<TargetHarmonyPatch> list)
@@ -152,17 +130,33 @@ internal sealed class SheathedAutomationAdapters(IDalamudPluginInterface pi, IPl
                 var queue = ResolveType("BossMod.ActionQueue");
                 var entry = ResolveType("BossMod.ActionQueue+Entry");
                 var angle = ResolveType("BossMod.Angle");
-                boss = new(Field(hints, "<movementOverride>P"), Property(move, "DesiredDirection"),
+                var executeHints = hints.GetMethod("Execute", Type.EmptyTypes);
+                var best = queue.GetMethod("FindBest");
+                var executeAction = action.GetMethod("ExecuteAction", PrivateInstance);
+                var binding = new BossBinding(Field(hints, "<movementOverride>P"), Property(move, "DesiredDirection"),
                     Property(move, "DesiredSpinDirection"), Property(move, "MisdirectionThreshold"),
                     Activator.CreateInstance(angle, [MathF.PI])!, Property(action, "AutoQueue"), Property(entry, "Manual"),
                     queue.GetField("Entries") ?? throw new MissingFieldException(queue.FullName, "Entries"));
-                Add(hints.GetMethod("Execute", Type.EmptyTypes), nameof(PauseBossHints));
-                Add(queue.GetMethod("FindBest"), nameof(PauseBossQueue));
-                Add(action.GetMethod("ExecuteAction", PrivateInstance), nameof(PauseBossExecution));
+                if (!BossTargetPriorityAdapter.KnownModule(assembly) &&
+                    (!PluginCompatibility.MatchesMethods(assembly, executeHints!, best!, executeAction!,
+                         binding.Direction.SetMethod!, binding.Spin.SetMethod!, binding.Misdirection.SetMethod!,
+                         binding.Queue.GetMethod!, binding.Manual.GetMethod!) ||
+                     binding.Queue.PropertyType != entry || binding.Manual.PropertyType != typeof(bool) ||
+                     binding.Entries.FieldType != typeof(List<>).MakeGenericType(entry) ||
+                     !binding.Movement.FieldType.IsAssignableFrom(move)))
+                    throw new InvalidOperationException("BossMod 的移动或技能队列接口发生变化。");
+                boss = binding;
+                Add(executeHints, nameof(PauseBossHints));
+                Add(best, nameof(PauseBossQueue));
+                Add(executeAction, nameof(PauseBossExecution));
                 break;
             case "WrathCombo":
-                Add(ResolveType("WrathCombo.AutoRotation.AutoRotationController").GetMethod("Run",
-                    BindingFlags.Static | BindingFlags.NonPublic, Type.EmptyTypes), nameof(AllowAutomation));
+                var run = ResolveType("WrathCombo.AutoRotation.AutoRotationController").GetMethod("Run",
+                    BindingFlags.Static | BindingFlags.NonPublic, Type.EmptyTypes);
+                if (!WrathActionTargetAdapter.KnownModule(assembly) &&
+                    !PluginCompatibility.MatchesMethods(assembly, run!))
+                    throw new InvalidOperationException("WrathCombo 的自动循环入口发生变化。");
+                Add(run, nameof(AllowAutomation));
                 break;
         }
     }
@@ -228,11 +222,12 @@ internal sealed class SheathedAutomationAdapters(IDalamudPluginInterface pi, IPl
     public void Dispose()
     {
         Interlocked.CompareExchange(ref current, null, this);
+        duty = null;
+        dutyKnown = false;
         foreach (var list in patches.Values) Remove(list);
         patches.Clear();
     }
 
-    private sealed record DutyBinding(Type Type, PropertyInfo Plugin, PropertyInfo Stage, PropertyInfo States, FieldInfo[] NavigationStates);
     private sealed record BossBinding(FieldInfo Movement, PropertyInfo Direction, PropertyInfo Spin, PropertyInfo Misdirection,
         object NoMisdirection, PropertyInfo Queue, PropertyInfo Manual, FieldInfo Entries);
 }

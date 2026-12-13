@@ -2,7 +2,7 @@
   "Author": "Local",
   "Name": "自用工具箱",
   "InternalName": "LocalToolkit",
-  "AssemblyVersion": "1.0.10.10",
+  "AssemblyVersion": "1.0.10.17",
   "Punchline": "多屏窗口管理、身位诊断、仓库重试、号令栏隐藏与图标补给。",
   "Description": "管理多屏窗口与选项卡组，记录身位命中，重试插件仓库，隐藏分队号令栏，补齐插件图标。命令：/windowfix、/ppmon、/repoauto、/squadronhide、/iconfix。",
   "ApplicableVersion": "any",

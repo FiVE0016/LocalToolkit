@@ -21,9 +21,6 @@ internal sealed partial class WrathTankTargetAdapter
 
     private static IReadOnlyList<TargetHarmonyPatch> CreateTankTargetPatches(Assembly wrath)
     {
-        if (wrath.ManifestModule.ModuleVersionId != SupportedTankTargetModule)
-            throw new InvalidOperationException("当前 WrathCombo 版本的坦克选敌接口尚未验证。");
-
         var helper = wrath.GetType(AutoRotationHelperName, throwOnError: true)!;
         var factory = typeof(WrathTankTargetAdapter).GetMethod(nameof(CreateTankTargetTranspiler),
             BindingFlags.Static | BindingFlags.NonPublic)!;
@@ -35,6 +32,12 @@ internal sealed partial class WrathTankTargetAdapter
             [typeof(uint).MakeByRefType(), typeof(bool), typeof(bool)])!;
         var query = controller.GetNestedType("DPSTargeting", BindingFlags.Public)!
             .GetMethod("Query", BindingFlags.Static | BindingFlags.NonPublic, [typeof(IBattleChara)])!;
+        var retarget = wrath.GetType("WrathCombo.Data.ActionWatching", throwOnError: true)!.GetMethod(
+            "CheckForChangedTarget", BindingFlags.Static | BindingFlags.Public,
+            [typeof(uint), typeof(ulong).MakeByRefType(), typeof(uint).MakeByRefType()])!;
+        if (wrath.GetName().Name != "WrathCombo" || (wrath.ManifestModule.ModuleVersionId != SupportedTankTargetModule &&
+            !PluginCompatibility.MatchesMethods(wrath, single, area, query, run, process, retarget)))
+            throw new InvalidOperationException("WrathCombo 的自动选敌方法已变化，保留原选敌。");
         ValidateMethod(single, 965, 1, 3, 6, 4, typeof(bool));
         ValidateMethod(area, 1331, 4, 14, 16, 28, typeof(int?));
         if (run.ReturnType != typeof(void) || run.GetMethodBody()?.GetILAsByteArray()?.Length != 1193)
@@ -43,9 +46,11 @@ internal sealed partial class WrathTankTargetAdapter
             throw UnexpectedTankTargetInstructions(query);
         if (process.ReturnType != typeof(bool) || process.GetMethodBody()?.GetILAsByteArray()?.Length != 510)
             throw UnexpectedTankTargetInstructions(process);
+        if (retarget.ReturnType != typeof(bool) || retarget.GetMethodBody()?.GetILAsByteArray()?.Length != 66)
+            throw UnexpectedTankTargetInstructions(retarget);
         return [new(single, factory, TankTargetHarmonyOwner), new(area, factory, TankTargetHarmonyOwner),
             new(query, factory, TankTargetHarmonyOwner), new(run, factory, TankTargetHarmonyOwner),
-            new(process, factory, TankTargetHarmonyOwner)];
+            new(process, factory, TankTargetHarmonyOwner), new(retarget, factory, TankTargetHarmonyOwner)];
     }
 
     private static void ValidateMethod(MethodInfo method, int expectedLength, int target, int targetId, int action,
@@ -109,11 +114,19 @@ internal sealed partial class WrathTankTargetAdapter
             RewriteWrathAreaLock(code, originalInstructions, original);
             return instructions;
         }
+        if (original.Name == "CheckForChangedTarget")
+        {
+            RewriteWrathTwoEnemyRetarget(code, originalInstructions, original, generator);
+            return instructions;
+        }
 
         if (isArea)
             RewriteWrathAreaEntry(code, originalInstructions, original, generator);
         else
+        {
             RewriteWrathSingleTargetAfterResolution(code, originalInstructions, original, generator);
+            RewriteWrathTwoEnemyUseAction(code, originalInstructions, original);
+        }
         RewriteInitialSelection(code, originalInstructions, original, generator, isArea);
         var comboCalls = Enumerable.Range(0, originalInstructions.Length).Where(index =>
             code.Calls(originalInstructions[index], AutoRotationHelperName, "InvokeCombo")).ToArray();
@@ -267,6 +280,13 @@ internal sealed partial class WrathTankTargetAdapter
     private static void RewriteCombatPreflight(TankTargetInstructions code, object[] original, MethodBase method,
         ILGenerator generator)
     {
+        var enabled = Array.FindIndex(original, instruction =>
+            code.CallsVirtual(instruction, "WrathCombo.AutoRotation.AutoRotationConfigIPCWrapper", "get_Enabled"));
+        if (enabled < 0 || code.GetOpcode(original[enabled + 1]) != OpCodes.Brtrue_S)
+            throw UnexpectedTankTargetInstructions(method);
+        code.InsertBefore(original[enabled + 1],
+            [code.New(OpCodes.Dup), code.New(OpCodes.Call, TankCallback(nameof(ObserveWrathTwoEnemies)))]);
+
         var skip = Array.FindIndex(original, instruction =>
             code.Calls(instruction, AutoRotationControllerName, "ShouldSkipAutorotation"));
         if (skip < 0 || code.GetOpcode(original[skip + 1]) != OpCodes.Brfalse_S ||
@@ -372,6 +392,11 @@ internal sealed partial class WrathTankTargetAdapter
         internal object? GetOperand(object instruction) => operand.GetValue(instruction);
         internal IList GetLabels(object instruction) => (IList)labels.GetValue(instruction)!;
         internal object New(OpCode operation, object? value = null) => constructor.Invoke([operation, value]);
+        internal void ReplaceCall(object instruction, MethodInfo method)
+        {
+            opcode.SetValue(instruction, OpCodes.Call);
+            operand.SetValue(instruction, method);
+        }
 
         internal bool Calls(object instruction, string type, string member) => GetOpcode(instruction) == OpCodes.Call &&
             GetOperand(instruction) is MethodInfo method && method.Name == member && method.DeclaringType?.FullName == type;

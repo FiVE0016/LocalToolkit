@@ -1,5 +1,5 @@
 using System.Diagnostics;
-using System.Reflection;
+using Dalamud.Plugin;
 
 namespace LocalToolkit.MovementCast;
 
@@ -7,7 +7,7 @@ internal static class AutomaticSource
 {
     // Positive identification only. In particular, an action-replacement hook can run for
     // a player's hotbar press. Seeing a plugin somewhere on the stack is not sufficient.
-    internal static string? Identify()
+    internal static string? Identify(IDalamudPluginInterface pi)
     {
         var stack = new StackTrace(false);
         for (var i = 0; i < stack.FrameCount; i++)
@@ -16,30 +16,24 @@ internal static class AutomaticSource
             var type = method?.DeclaringType;
             if (type?.FullName is not { } name || method == null) continue;
             if (Match(name, method.Name) is not { } source) continue;
-            var assembly = type.Assembly.GetName();
-            if (assembly.Name == source.Name && (source.Name == "AutoDuty"
-                ? AutoDutyTargetPriorityAdapter.Supports(type.Assembly)
-                : IsSupported(source, assembly.Version)))
-                return source.Name;
+            if (type.Assembly.GetName().Name != source) continue;
+            // Match the actual loaded owner. A stale frame after a reload must never convert
+            // a hotbar or macro request into an automatic one.
+            try
+            {
+                return pi.GetPlugin(type.Assembly) is { IsLoaded: true } plugin && plugin.InternalName == source
+                    ? source : null;
+            }
+            catch (Exception) { return null; }
         }
         return null;
     }
 
-    private static readonly (string Name, Version Version) Wrath = ("WrathCombo", new(1, 0, 4, 27));
-    private static readonly (string Name, Version Version) Quest = ("Questionable", new(15, 756, 3, 63));
-    private static readonly (string Name, Version Version) Duty = ("AutoDuty", new(0, 0, 0, 399));
-    private static readonly Version QuestUpdate = new(15, 756, 3, 64);
-    private static readonly Version WrathUpdate = new(1, 0, 4, 29);
+    private const string Wrath = "WrathCombo";
+    private const string Quest = "Questionable";
+    private const string Duty = "AutoDuty";
 
-    private static bool IsSupported((string Name, Version Version) source, Version? version) =>
-        version == source.Version || (source.Name switch
-        {
-            "Questionable" => version == QuestUpdate,
-            "WrathCombo" => version == WrathUpdate,
-            _ => false,
-        });
-
-    internal static (string Name, Version Version)? Match(string type, string method) => (type, method) switch
+    internal static string? Match(string type, string method) => (type, method) switch
     {
         ("WrathCombo.AutoRotation.AutoRotationController", "Run" or "HandleTankbuster" or "HandleRaidwide" or "PreEmptiveHot" or "PreEmptiveShield" or "RezParty" or "CleanseParty" or "UpdateKardiaTarget") => Wrath,
         ("WrathCombo.AutoRotation.AutoRotationController+AutoRotationHelper", "ExecuteST" or "ExecuteAoE") => Wrath,

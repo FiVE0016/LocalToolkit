@@ -8,7 +8,7 @@ namespace LocalToolkit;
 
 internal sealed unsafe class SheathedAutomationModule : IDisposable
 {
-    private enum State { Disabled, WaitingForPlayer, WaitingForAutoDuty, AutoDuty, DutyNavigation, Quest, Navigation, Drawn, Paused }
+    private enum State { Disabled, WaitingForPlayer, WaitingForAutoDuty, AutoDuty, DutyNavigation, Quest, Navigation, Drawn, ManualTarget, Paused }
 
     private readonly ToolboxPreferences preferences;
     private readonly IFramework framework;
@@ -16,6 +16,7 @@ internal sealed unsafe class SheathedAutomationModule : IDisposable
     private readonly ICondition condition;
     private readonly IObjectTable objects;
     private readonly IPluginLog log;
+    private readonly Func<bool>? hasManualAttackTarget;
     private readonly SheathedAutomationAdapters adapters;
     private readonly ICallGateProvider<bool> pause;
     private readonly ICallGateSubscriber<bool> questRunning;
@@ -30,7 +31,7 @@ internal sealed unsafe class SheathedAutomationModule : IDisposable
     private long nextWarning;
 
     internal SheathedAutomationModule(IDalamudPluginInterface pi, ToolboxPreferences preferences, IFramework framework,
-        IClientState client, ICondition condition, IObjectTable objects, IPluginLog log)
+        IClientState client, ICondition condition, IObjectTable objects, IPluginLog log, Func<bool>? hasManualAttackTarget = null)
     {
         this.preferences = preferences;
         this.framework = framework;
@@ -38,7 +39,8 @@ internal sealed unsafe class SheathedAutomationModule : IDisposable
         this.condition = condition;
         this.objects = objects;
         this.log = log;
-        adapters = new(pi, log, IsPaused);
+        this.hasManualAttackTarget = hasManualAttackTarget;
+        adapters = new(pi, log, IsPaused) { DutyFramework = framework };
         questRunning = pi.GetIpcSubscriber<bool>("Questionable.IsRunning");
         lifestreamBusy = pi.GetIpcSubscriber<bool>("Lifestream.IsBusy");
         bossAi = pi.GetIpcSubscriber<bool>("BossMod.AI.IsEnabled");
@@ -75,7 +77,8 @@ internal sealed unsafe class SheathedAutomationModule : IDisposable
         {
             return adapters.TryReadDutyActivity(out var duty, out var dutyNavigation) && !duty && !dutyNavigation &&
                    !Running(questRunning) && !Running(lifestreamBusy) && !Running(bossAi) &&
-                   (!Enabled || objects.LocalPlayer is { Address: not 0 } player && ((Character*)player.Address)->IsWeaponDrawn);
+                   (!Enabled || objects.LocalPlayer is { Address: not 0 } player &&
+                       (((Character*)player.Address)->IsWeaponDrawn || hasManualAttackTarget?.Invoke() == true));
         }
         catch (Exception error) { Warn(error); return false; }
     }
@@ -91,13 +94,15 @@ internal sealed unsafe class SheathedAutomationModule : IDisposable
         if (dutyNavigation) return State.DutyNavigation;
         if (Running(questRunning)) return State.Quest;
         if (Running(pathfinding) || Running(navPathfinding) || Running(followingPath)) return State.Navigation;
-        return ((Character*)player.Address)->IsWeaponDrawn ? State.Drawn : State.Paused;
+        if (((Character*)player.Address)->IsWeaponDrawn) return State.Drawn;
+        return hasManualAttackTarget?.Invoke() == true ? State.ManualTarget : State.Paused;
     }
 
     private static bool Running(ICallGateSubscriber<bool> channel) => channel.HasFunction && channel.InvokeFunc();
 
     private static bool ShouldLog(State? state) =>
-        state is State.WaitingForAutoDuty or State.Paused or State.AutoDuty or State.DutyNavigation or State.Quest or State.Navigation;
+        state is State.WaitingForAutoDuty or State.Paused or State.AutoDuty or State.DutyNavigation or State.Quest or
+            State.Navigation or State.ManualTarget;
 
     private void Update(IFramework _)
     {
@@ -116,6 +121,7 @@ internal sealed unsafe class SheathedAutomationModule : IDisposable
                 State.Quest => "QST 正在执行任务，收刀暂停已跳过。",
                 State.Navigation => "自动寻路正在算路或移动，收刀暂停已跳过。",
                 State.Drawn => "已拔刀，自动操作可以继续。",
+                State.ManualTarget => "已手动锁定敌人，收刀时允许自动循环。",
                 _ => "已收刀，已暂停支持的自动操作。",
             };
             status = problem == null ? text : text + " " + problem;

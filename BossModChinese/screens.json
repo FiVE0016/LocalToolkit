@@ -1,0 +1,932 @@
+[
+  {
+    "Type": "BossMod.PropertyDisplayAttribute",
+    "Method": ".ctor",
+    "Hash": "C0E52316EFB6F1333F529D5403B4A967985A66E38CB41B3111B53173D0A0D891",
+    "Kind": "Property",
+    "Text": null
+  },
+  {
+    "Type": "BossMod.ConfigUI",
+    "Method": "DrawCategoryEntry",
+    "Hash": "1FE2D691712DB67A34088DBABA7F03CD154E9C480B6E57E1CCB11F52ECF83508",
+    "Kind": "Category",
+    "Text": null
+  },
+  {
+    "Type": "BossMod.UIMisc",
+    "Method": "SectionHeader",
+    "Hash": "9C6C4E58B74935A933BC568962AA9ACFCBB22D906BA4727FDD5CDEA629B8CBC4",
+    "Kind": "Header",
+    "Text": null
+  },
+  {
+    "Type": "BossMod.UICombo",
+    "Method": "EnumString",
+    "Hash": "6D81E37AACCCB62987D475A50A37C7811E6ED9D6791FABC61F8E5D514AD17D3F",
+    "Kind": "Option",
+    "Text": null
+  },
+  {
+    "Type": "BossMod.Autorotation.StrategyOption",
+    "Method": "get_UIName",
+    "Hash": "700957C0CB04D4610F4FD71A307C4A0BF49782D0F806CDF3F23107536F727434",
+    "Kind": "Option",
+    "Text": null
+  },
+  {
+    "Type": "BossMod.Autorotation.StrategyConfig",
+    "Method": "get_UIName",
+    "Hash": "E1B315EE5B5AEB73A2D256ACA3D934D34011D4BF88A54309DC3A9B38A8BB26B5",
+    "Kind": "Option",
+    "Text": null
+  },
+  {
+    "Type": "BossMod.Autorotation.TrackRenderer+<>c__DisplayClass2_0",
+    "Method": "<DrawValue>g__print|0",
+    "Hash": "61B7F35A22D4B69DD91E7E071ABA4866A8D5E95E06F652D3F7141EA262DFA809",
+    "Kind": "Option",
+    "Text": null
+  },
+  {
+    "Type": "BossMod.Autorotation.OffensiveStrategyRenderer+<>c",
+    "Method": "<DrawValue>b__1_0",
+    "Hash": "15CBB5958F429173184FD969DEE0A23855199A6A39E0AA43640679CA381EA231",
+    "Kind": "Option",
+    "Text": null
+  },
+  {
+    "Type": "BossMod.UITabs",
+    "Method": "Draw",
+    "Hash": "D0A2F9DB24156A8383DCC0ADE91D4AC43B6A068776D1C8ECE43BD2510974137A",
+    "Kind": "Tabs",
+    "Text": null
+  },
+  {
+    "Type": "BossMod.ConfigUI",
+    "Method": "DrawCategoryTree",
+    "Hash": "A24CBBD81228DF48CD0590CDC30B2532606F4F9D1A99C35D8F58F6A0A5C77F56",
+    "Kind": "Tree",
+    "Text": null
+  },
+  {
+    "Type": "BossMod.BossModuleMainWindow",
+    "Method": "Draw",
+    "Hash": "0C151CEF88749A668DF359D4063B0440C28A388992C7FF57CF841E5A83178403",
+    "Kind": "Literal",
+    "Text": {
+      "Radar close behavior##radar_close": "关闭雷达时的操作##radar_close"
+    }
+  },
+  {
+    "Type": "BossMod.BossModuleMainWindow",
+    "Method": "DrawRadarClosePopup",
+    "Hash": "DD6B7A3538300A4CAE6B0B2B11D7ACF26FC30361F499B3714443A90EB071C227",
+    "Kind": "Literal",
+    "Text": {
+      "What would you like to do?": "请选择关闭雷达时的操作。",
+      "Hide the radar window": "隐藏雷达窗口",
+      "Disable the current module (currently: ": "禁用当前模块 (当前为 ",
+      "Disable the current category (currently: ": "禁用当前类别 (当前为 ",
+      "unknown": "未知",
+      "Remember my choice": "记住我的选择",
+      "OK": "确定",
+      "Cancel": "取消"
+    }
+  },
+  {
+    "Type": "BossMod.ConfigChangelogWindow",
+    "Method": "Draw",
+    "Hash": "BB62E83610B22F618C300E6D4EDA4AB5FA2E682DDC3D91FDA4F1516A06FF7EE1",
+    "Kind": "Literal",
+    "Text": {
+      "Show changes since:": "显示此版本以来的更新：",
+      "Please enter a version number (2-4 numbers separated by dots).": "请输入版本号，格式为用点分隔的 2 至 4 个数字。",
+      "Show everything": "显示全部",
+      "OK": "确定",
+      "unknown": "未知",
+      "Enable": "开启",
+      "Disable": "停用",
+      "No changes since ": "以下版本之后没有更新："
+    }
+  },
+  {
+    "Type": "BossMod.Autorotation.UIPresetDatabaseEditor",
+    "Method": "DrawPendingSwitch",
+    "Hash": "8863A13E6FEE046F01A3AF3BD0714EFF2AEFF02EC06E811A04C5B1E448F35998",
+    "Kind": "Literal",
+    "Text": {
+      "Currently opened preset ": "当前预设「",
+      " has unsaved modifications.": "」有尚未保存的改动。",
+      "To select a new preset, you need to either save or discard them.": "切换预设前，请先保存或放弃这些改动。",
+      "How do you want to proceed?": "请选择如何处理。",
+      "Save as copy": "另存为副本",
+      "Can't save new preset as copy": "新建的预设无法另存为副本",
+      "Discard": "放弃改动",
+      "Cancel": "取消"
+    }
+  },
+  {
+    "Type": "BossMod.MultiPresetNotice",
+    "Method": "Draw",
+    "Hash": "D40261D322E136654D1456F0ED5CA33D9F427FD5CBF6FB5E1D235CFC63DA0698",
+    "Kind": "Literal",
+    "Text": {
+      "You can now enable multiple presets at once.": "现在可以同时启用多个预设。",
+      "A new built-in preset has been added - VBM AI. This provides the same functionality as the legacy AI feature. It will try to dodge AOEs and automatically target enemies.": "新增内置预设 VBM AI，提供与旧版 AI 相同的功能，可自动躲避范围攻击并选择敌人。",
+      "The existing /vbm ar commands have unchanged behavior. For example, /vbm ar set <preset> will enable the given preset and disable all others. To use multi-preset functionality, you can use the new subcommands 'activate', 'deactivate', and 'togglemulti'.": "原有的 /vbm ar 命令用法保持不变。例如，/vbm ar set <preset> 会启用指定预设并关闭其余预设。如需同时使用多个预设，请使用新增的子命令 'activate'、'deactivate' 和 'togglemulti'。"
+    }
+  },
+  {
+    "Type": "BossMod.ConfigUI",
+    "Method": "DrawSettings",
+    "Hash": "E961FB6534944A52FE5C3B84D09F979821662A8F2124D8B592677ABE83721865",
+    "Kind": "Literal",
+    "Text": {
+      "Search for a setting...": "搜索设置…",
+      "Clear": "清空"
+    }
+  },
+  {
+    "Type": "BossMod.Config.MultiExport",
+    "Method": "Draw",
+    "Hash": "1BCC9B2C0C0924D8F76CC3DD91192E805B4753B9B032BE4998181BD5124835FC",
+    "Kind": "Literal",
+    "Text": {
+      "Select all": "全选",
+      "Clear": "清空",
+      " selected": " 项已选",
+      "Export selected to clipboard": "将所选项导出到剪贴板"
+    }
+  },
+  {
+    "Type": "BossMod.Config.MultiImport",
+    "Method": "Draw",
+    "Hash": "11138ADE3132731427EBC7CB6679D1B6C693A3072A35EE3077D34454A93D5551",
+    "Kind": "Literal",
+    "Text": {
+      "Select all": "全选",
+      "Clear": "清空",
+      " selected": " 项已选",
+      "Replace existing plans with the same name": "替换已有的同名技能规划",
+      "Import selected plans": "导入所选技能规划"
+    }
+  },
+  {
+    "Type": "BossMod.ConfigUI",
+    "Method": "DrawResetMenu",
+    "Hash": "EF3373D0B4C40AA36C80AFF8AD2D319B7929D5910878D0789CDAFBF55881BEBC",
+    "Kind": "Literal",
+    "Text": {
+      "Reset to default": "恢复默认值"
+    }
+  },
+  {
+    "Type": "BossMod.ConfigUI",
+    "Method": "DrawNodesByCategory",
+    "Hash": "BECCEC17F9D77AF59DF447BCF493B44F9752D3DFDF89A88BD8CD21CD7E201417",
+    "Kind": "Literal",
+    "Text": {
+      "Other": "其他",
+      "Normal Raids": "普通难度大型任务",
+      "Trials": "讨伐歼灭战",
+      "Dungeons": "迷宫挑战"
+    }
+  },
+  {
+    "Type": "BossMod.ConfigUI",
+    "Method": "DrawGroupPresetIndicator",
+    "Hash": "523C83172F16C44BB51AA919FD2BB28037C1C55364603C09B3D18EA020E7EF31",
+    "Kind": "Literal",
+    "Text": {
+      "Click to select a preset": "点击选择预设"
+    }
+  },
+  {
+    "Type": "BossMod.ConfigUI",
+    "Method": "DrawProperty",
+    "Hash": "279D51B7FAE10A7CB088CA7DFF5CE63007222CC872B570D6DE48212929A30FD1",
+    "Kind": "Literal",
+    "Text": {
+      "Unassigned": "未分配"
+    }
+  },
+  {
+    "Type": "BossMod.ConfigUI+<>c__DisplayClass53_0",
+    "Method": "<DrawNodes>g__label|3",
+    "Hash": "F28F7820CE8DF5FE5BF3C0685E3D6BB25EC784FCD4738B144168D338B4E5325B",
+    "Kind": "Literal",
+    "Text": {
+      " - Phase ": " - 阶段 "
+    }
+  },
+  {
+    "Type": "BossMod.PartyRolesConfig",
+    "Method": "DrawCustom",
+    "Hash": "2F5200E3AD349DAD82CBC4318EB20E0BC636CBB4BD3B05E2310331EB525C6770",
+    "Kind": "Literal",
+    "Text": {
+      "Name": "名称",
+      "Invalid assignments: there should be exactly one raid member per role": "分配有误，每个位置必须恰好分配一名队员。",
+      "All good!": "分配正确！",
+      "Auto-assign slots": "自动分配位置"
+    }
+  },
+  {
+    "Type": "BossMod.Autorotation.UIPresetEditor",
+    "Method": "Draw",
+    "Hash": "3067D78312AEC577DFE6E8FA451B72BB0D7630FCB28E8EE0743A4A6C02EFD07A",
+    "Kind": "Literal",
+    "Text": {
+      "Name": "名称",
+      "Modules": "模块",
+      "Strategies": "策略"
+    }
+  },
+  {
+    "Type": "BossMod.CooldownPlannerColumns",
+    "Method": "DrawCommonControls",
+    "Hash": "39A2D2DBC27D19F807F0CAA2B4567BE0425274F45679DEDED228ED73F41C1449",
+    "Kind": "Literal",
+    "Text": {
+      "Modules": "模块",
+      "Column visibility": "显示列",
+      "Export to clipboard": "导出到剪贴板",
+      "Import from clipboard": "从剪贴板导入",
+      "Name": "名称",
+      "Hold shift to remove": "按住 Shift 点击移除"
+    }
+  },
+  {
+    "Type": "BossMod.DtrConfig",
+    "Method": "DrawCustom",
+    "Hash": "E8838231B09FEF86452E9179A7FF4506055F176B263C210C671F479977C181DA",
+    "Kind": "Literal",
+    "Text": {
+      "Server info bar": "服务器信息栏",
+      "A separate info bar entry will be created for each preset you select here. The entry can be clicked to toggle the preset on and off.": "这里选中的每个预设都会在服务器信息栏中单独显示。点击相应条目可启用或停用该预设。",
+      "Presets to display": "要显示的预设",
+      "Select...": "选择…",
+      "Right-click to remove": "右键点击可移除",
+      "Remove all": "全部移除"
+    }
+  },
+  {
+    "Type": "BossMod.Autorotation.UIPlanDatabaseEditor",
+    "Method": "DrawPlanCombo",
+    "Hash": "4744F032A380442CCCC9E376DD6D3762D08E5F4EFC75AF427D8FBE0B7D33AF74",
+    "Kind": "Literal",
+    "Text": {
+      "<none>": "<无>"
+    }
+  },
+  {
+    "Type": "BossMod.Autorotation.UIPlanEditorWindow",
+    "Method": "Draw",
+    "Hash": "077827FC4F7C7D91D78F58BBF0F032D6D087ED799AF1A9AE6FFF2C768B6E6C03",
+    "Kind": "Literal",
+    "Text": {
+      "Save": "保存",
+      "No changes": "没有改动",
+      "Delete": "删除",
+      "Hold shift to delete": "按住 Shift 点击删除"
+    }
+  },
+  {
+    "Type": "BossMod.Autorotation.UIPresetDatabaseEditor",
+    "Method": "DrawSaveCurrentPresetButton",
+    "Hash": "8E29B0082821A0558A586E6917EA22DDD783BB8D5C30982CC810E1A665BA30E7",
+    "Kind": "Literal",
+    "Text": {
+      "Save": "保存",
+      "Current preset is not modified": "当前预设没有改动",
+      "Current preset name is empty or duplicates name of other existing preset": "预设名称为空，或与已有预设重名"
+    }
+  },
+  {
+    "Type": "BossMod.Autorotation.UIPresetDatabaseEditor",
+    "Method": "DrawPresetSelector",
+    "Hash": "37D806FD343BF25FDE550F1D3F84B97C72411715C371C3BE7B32C97CE39BECBB",
+    "Kind": "Literal",
+    "Text": {
+      "To start using autorotation, create a *preset*.\r\nPreset configures rotation *modules* and their *strategies*.\r\nModule is a piece of code that evaluates game state and fills prioritized list of candidate actions.\r\nThe autorotation framework selects the highest priority action from the list to execute on next opportunity.\r\nEach module can be further configured by a set of *strategies*, which customize different aspects of its behaviour.\r\nFor example, you might want to create a 'single target' and 'aoe' presets, which would use the same modules, but would configure their strategies differently.\r\nYou could optionally assign keyboard modifiers to each strategy value; such value would only be applied if modifier is held.\r\nThis allows you, for example, to set up preset so that it delays 2-minute burst if shift is held.": "要使用自动循环，请先创建一个*预设*。\r\n预设用于配置循环*模块*及其*策略*。\r\n模块会根据当前战况列出可用的技能，并为它们分配优先级。\r\n自动循环会在下次可以出招时使用列表中优先级最高的技能。\r\n每个模块都有一组可调的*策略*，用于改变出招方式。\r\n例如，可以为单体和群体攻击分别创建预设。两个预设使用相同的模块，但采用不同的策略。\r\n也可以为某项策略设置组合键，仅在按住指定键时采用该策略。\r\n例如，可以设置为按住 Shift 时延后两分钟爆发。",
+      "Preset": "预设",
+      "<new>": "<新建>",
+      "Save as copy": "另存为副本",
+      "Can't save new preset as copy": "新建的预设无法另存为副本",
+      "Revert": "撤销改动",
+      "Current preset is not modified": "当前预设没有改动",
+      "No preset is selected": "尚未选择预设",
+      "New": "新建",
+      "Current preset is modified, save or discard changes": "当前预设有改动，请先保存或放弃改动",
+      "Copy": "默认预设无法删除。如需隐藏，请前往「设置 → 自动循环」。",
+      "Delete": "删除",
+      "Hold shift to delete": "按住 Shift 点击删除",
+      "Export": "导出",
+      "Import": "导入"
+    }
+  },
+  {
+    "Type": "BossMod.Autorotation.UIPresetDatabaseEditor",
+    "Method": "Draw",
+    "Hash": "CD0755A06763AED52E4E1CCA22D0DFE8C98B3CA129475113701A7DB649CA34D9",
+    "Kind": "Literal",
+    "Text": {
+      "Select preset to edit or create a new one.": "请选择要编辑的预设，或新建一个预设。"
+    }
+  },
+  {
+    "Type": "BossMod.Autorotation.UIRotationWindow",
+    "Method": "DrawPlanSelector",
+    "Hash": "0F459974463EF4DAFF5DD1A93E3A471C36B2A07698F789BEB4F95CE2EA0457C3",
+    "Kind": "Literal",
+    "Text": {
+      "CD Plan:": "技能规划：",
+      "not supported by this module": "此模块不支持技能规划",
+      "New": "新建",
+      "Edit": "编辑",
+      "A preset is active, which fully overrides the CD plan.": "已启用预设，当前技能规划会被完全覆盖。"
+    }
+  },
+  {
+    "Type": "BossMod.Autorotation.UIPresetEditor",
+    "Method": "DrawModulesList",
+    "Hash": "63EAC17A2ACC09594235A9D6C21F9F37BAEB55937C57373AC352C39625B830C2",
+    "Kind": "Literal",
+    "Text": {
+      "Add##module": "添加##module",
+      "Remove##module": "移除##module",
+      "Select any module to remove": "请选择要移除的模块",
+      "Hold shift": "按住 Shift"
+    }
+  },
+  {
+    "Type": "BossMod.Autorotation.UIPresetEditor",
+    "Method": "DrawSettingsList",
+    "Hash": "8A6C1B676C4BC2754046B34DAE46BA600FBE9B61165C7D21D9326751789892ED",
+    "Kind": "Literal",
+    "Text": {
+      "Add or select rotation module to configure its strategies": "请先添加或选择循环模块，再配置其策略。",
+      "Show hidden tracks": "显示隐藏的策略项",
+      "Hotkey overrides": "快捷键临时替换",
+      "Add new...": "新增…",
+      "Delete override": "删除临时替换"
+    }
+  },
+  {
+    "Type": "BossMod.Autorotation.UIPresetEditor",
+    "Method": "SuggestHealerAI",
+    "Hash": "4623A8E1F4A055B37A248FCDA4821FF4ACA5D029B38451FCF4728D126EBC3383",
+    "Kind": "Literal",
+    "Text": {
+      "Auto-heal/auto-raise": "自动治疗与自动复活",
+      "Not part of the standard rotation. Use the Healer AI module instead.": "标准循环不包含这两项功能，请使用治疗 AI 模块。",
+      "Add Healer AI": "添加治疗 AI",
+      "Don't show this suggestion again": "不再显示此提示"
+    }
+  },
+  {
+    "Type": "BossMod.Autorotation.UIRotationModule",
+    "Method": "DescribeModule",
+    "Hash": "6B4F9DFE03186770CB94987330B8CCBC11CBE407470199DC0D4BBEF9712BA1F8",
+    "Kind": "Literal",
+    "Text": {
+      "Author/contributors: ": "作者与贡献者：",
+      "Quality: ": "完成度：",
+      "Class: ": "职业：",
+      "Order group: ": "执行顺序组："
+    }
+  },
+  {
+    "Type": "BossMod.Autorotation.UIRotationWindow",
+    "Method": "Draw",
+    "Hash": "0E6B13BDF14A67D69840DF0BEF3491009A92ACBA562C26028911BCAE26D439D0",
+    "Kind": "Literal",
+    "Text": {
+      "Autorotation is disabled. Click Disabled again or pick a preset to re-enable it.": "自动循环已停用。再次点击「停用」或选择一个预设即可重新启用。",
+      "Multiple copies of the same module are active (": "同一模块启用了多个副本 (",
+      "). Only one of each will execute.": ")。每个模块只会运行一次。"
+    }
+  },
+  {
+    "Type": "BossMod.Autorotation.UIRotationWindow",
+    "Method": "DrawUpcoming",
+    "Hash": "35A4BBA451F89C005E22FF37ADCE2BF0CA299B976C70573C70A6D96425785110",
+    "Kind": "Literal",
+    "Text": {
+      "Raidwide": "全屏伤害",
+      "Spread": "分散",
+      "Tankbuster": "死刑",
+      "Tankbuster x": "死刑 ×",
+      "Stack": "分摊",
+      "Upcoming:": "即将到来的机制：",
+      "nothing in the next minute": "未来一分钟内没有机制"
+    }
+  },
+  {
+    "Type": "BossMod.Autorotation.UIRotationWindow",
+    "Method": "DrawActiveModules",
+    "Hash": "F76A27B58979A9DEF28F27B0751CFE3488A92F2D040551DD780EE7D2B0F4BFC3",
+    "Kind": "Literal",
+    "Text": {
+      "Modules:": "模块：",
+      "Transient strategies:": "临时策略：",
+      "none": "无"
+    }
+  },
+  {
+    "Type": "BossMod.Autorotation.UIRotationWindow",
+    "Method": "DrawNextActions",
+    "Hash": "B894712366B13F0A4A6EE41A88C239EC55D7887F7197ABC89A9FFA70D30577F7",
+    "Kind": "Literal",
+    "Text": {
+      "Next actions": "接下来的技能",
+      " · Raid buffs ready": " · 团辅已就绪",
+      " · Raid buffs in ": " · 团辅剩余 ",
+      " · Anim lock ": " · 动画锁 ",
+      " · Combo ": " · 连击 ",
+      "Nothing queued": "队列为空",
+      "Action": "技能",
+      "Priority": "优先级",
+      "Target": "目标",
+      " (queued as ": " (入队时为 ",
+      "Self": "自身"
+    }
+  },
+  {
+    "Type": "BossMod.Autorotation.UIStrategyValue",
+    "Method": "DrawEditorTarget",
+    "Hash": "EA4079223E9E52BF726105CBC71ACC3E6EB97A833753DF9C7CF42C2FB275576E",
+    "Kind": "Literal",
+    "Text": {
+      "Target": "目标",
+      "Assignment": "队伍位置",
+      "Allow self": "允许选择自身",
+      "Allow tanks": "允许选择防护职业",
+      "Allow healers": "允许选择治疗职业",
+      "Allow melee": "允许选择近战职业",
+      "Allow ranged": "允许选择远程职业",
+      "Only if more damage is expected": "仅选择预计还会受到伤害的队员",
+      "Criterion": "选取条件",
+      "Waymark": "场地标记",
+      "Offset": "偏移量",
+      "Direction": "方向",
+      "In degrees; 0 is south, increases CCW (so 90 is E, 180 is N, -90 is W)": "以度为单位。正南为 0，逆时针方向递增。正东为 90，正北为 180，正西为 -90。"
+    }
+  },
+  {
+    "Type": "BossMod.Autorotation.UIRotationWindow",
+    "Method": "DrawRotationSelector",
+    "Hash": "281A5D19D35C40DCFB7ABE5BF8140A105A4D95150F63753E6A3D2DE3DEC07F44",
+    "Kind": "Literal",
+    "Text": {
+      "Presets:": "预设：",
+      "Disabled": "停用",
+      "Show in server info bar": "显示在服务器信息栏",
+      "Open in preset editor": "在预设编辑器中打开"
+    }
+  },
+  {
+    "Type": "BossMod.Services.DtrService",
+    "Method": "DrawPopup",
+    "Hash": "55342FBF6B83B297C64D0F1D6C4A25AEC6AA44CE624470125781AB9A2E2AA90F",
+    "Kind": "Literal",
+    "Text": {
+      "Remove from info bar": "从服务器信息栏移除",
+      "Toggle ": "切换 ",
+      "LMB": "鼠标左键",
+      "Open in preset editor": "在预设编辑器中打开"
+    }
+  },
+  {
+    "Type": "BossMod.Autorotation.UIStrategyValue",
+    "Method": "Preview",
+    "Hash": "D3039C71E400C99BDC008BD99AAA4FF4127E7890E1D4F01F3008A52DE8307774",
+    "Kind": "Literal",
+    "Text": {
+      "Option: ": "选项：",
+      "Comment: ": "备注：",
+      "Priority: ": "优先级：",
+      "default (": "默认值 (",
+      "Target: ": "目标："
+    }
+  },
+  {
+    "Type": "BossMod.Autorotation.UIStrategyValue",
+    "Method": "PreviewTarget",
+    "Hash": "D97D7B158534BBD060500136102BEA0D80A7622A30A610BFCBE70D85339BFABC",
+    "Kind": "Literal",
+    "Text": {
+      ", dir=": "，方向="
+    }
+  },
+  {
+    "Type": "BossMod.Autorotation.UIStrategyValue",
+    "Method": "DrawEditor",
+    "Hash": "3EF651F5040D5E837618892EFB6EC74FCC990DB503A03412CFC1165E0322FD0D",
+    "Kind": "Literal",
+    "Text": {
+      "Option": "选项",
+      "Comment": "备注"
+    }
+  },
+  {
+    "Type": "BossMod.Autorotation.UIStrategyValue",
+    "Method": "DrawEditorPriority",
+    "Hash": "DE4CD7E11E5B450F22A8408DD3D312825832A502D671D10983555E9A3687A1B4",
+    "Kind": "Literal",
+    "Text": {
+      "Override priority": "自定义优先级",
+      "Define custom priority for the corresponding action.\r\nPriority is compared against other candidate actions; it is suggested to use a predefined base and add a small offset to disambiguate multiple actions.\r\nBase priorities are the following:\r\n* Very Low (1000) - action will be used only if there is nothing else to press.\r\n* Low (2000) - action will be used only if it won't delay any dps action (it might delay eg. spending a second charge when there is no risk of overcapping).\r\n* Medium (3000) - action will be used in next possible ogcd slot, but it won't delay gcd or any extremely important ogcds; you can expect to have at least 1 slot for medium actions per gcd.\r\n* High (4000) - action will be used in the next possible ogcd slot; it won't delay gcd, but might break the rotation in some cases if not used carefully.\r\n* Very High (5000) - action will be used asap; will delay gcd if needed.": "设置对应技能的优先级。\r\n系统会将此优先级与其他候选技能进行比较。建议先选择一个基础优先级，再略微调整数值，以区分同一档的技能。\r\n基础优先级分为五档。\r\n* 极低 (1000) - 仅在没有其他技能可用时使用。\r\n* 低 (2000) - 仅在不延误输出技能时使用。若充能不会溢出，可能推迟消耗第二层充能。\r\n* 中 (3000) - 在下一个可用的能力技插入时机使用，不推迟 GCD 或极重要的能力技。通常每个 GCD 至少有一次机会可插入这一档的能力技。\r\n* 高 (4000) - 在下一个可用的能力技插入时机使用，不推迟 GCD。设置不当可能打乱循环。\r\n* 极高 (5000) - 尽快使用，必要时会推迟 GCD。"
+    }
+  },
+  {
+    "Type": "BossMod.Autorotation.UIStrategyValue",
+    "Method": "PreviewParam",
+    "Hash": "7B5FDF8E31EE500C2F3D2B5B6891AD4DB963F5B2F6E43065EC242498945C796E",
+    "Kind": "Literal",
+    "Text": {
+      "exclude": "排除",
+      "include": "包含",
+      " self": "自身",
+      "tanks": "防护职业",
+      "healers": "治疗职业",
+      "melee": "近战职业",
+      "ranged": "远程职业",
+      "players not expecting damage": "预计不会受到伤害的队员"
+    }
+  },
+  {
+    "Type": "BossMod.Autorotation.UIStrategyValue",
+    "Method": "<PreviewParam>g__excludeIfSet|8_0",
+    "Hash": "5FDFF5EC79CC04FF5D0A3A43C301FB64A8DA0813B9B3D9C53B4363F3BAA65AC3",
+    "Kind": "Literal",
+    "Text": {
+      ", exclude ": "，排除"
+    }
+  },
+  {
+    "Type": "BossMod.AI.AIWindow",
+    "Method": "Draw",
+    "Hash": "DF56BDC71561209598EFDD773C2D3EB9644823F75F8AE3C6160B8233A5802F7A",
+    "Kind": "Literal",
+    "Text": {
+      "Follow": "跟随",
+      "<unknown>": "<未知>",
+      "<disabled>": "<已停用>",
+      "Movement": "移动",
+      "Auto-target": "自动选敌"
+    }
+  },
+  {
+    "Type": "BossMod.AI.AIWindow",
+    "Method": "DrawSwitch",
+    "Hash": "48C6EB53D01104176A6947E6A6A0846D705CD93E31C4BA5DF6D7BA4292FBAC98",
+    "Kind": "Literal",
+    "Text": {
+      "off": "关",
+      "on": "开"
+    }
+  },
+  {
+    "Type": "BossMod.AI.AIWindow",
+    "Method": "DrawStatus",
+    "Hash": "97124AD58B784E5D0A6AF04AD2072493F02EBBB4D2122A0315C1E63B342E3EA2",
+    "Kind": "Literal",
+    "Text": {
+      "Not following": "未跟随",
+      "Following ": "正在跟随 ",
+      "In danger": "处于危险区域",
+      "Avoiding ": "正在躲避 ",
+        " AOE": " 个范围攻击",
+        "s": "",
+      "Forced movement": "强制移动",
+      " goal zone": " 个目标区域",
+      "Idle": "空闲"
+    }
+  },
+  {
+    "Type": "BossMod.ActionTweaks.CustomCombos.CustomComboConfig",
+    "Method": "DrawCustom",
+    "Hash": "4D9C5E6336CDAF19B0BC154BEBF6367D210728D1AD5D750F436E2DE7FE604CB1",
+    "Kind": "Literal",
+    "Text": {
+      "Combo hotbars": "连招热键栏",
+      "Enable combo hotbars": "启用连招热键栏",
+      "Saves your hotbar layout on top of the normal ones while vbm is loaded.": "VBM 运行时会在游戏原有热键栏之上单独保存一套布局。",
+      "Show vanilla layout": "显示原始布局",
+      "Hide the combo layout. Use this to edit your vanilla hotbars.": "暂时隐藏连招布局，方便编辑游戏原有的热键栏。"
+    }
+  },
+  {
+    "Type": "BossMod.ActionTweaks.CustomCombos.CustomComboTab",
+    "Method": "Draw",
+    "Hash": "6340652DB5A00AFA430171B40779B52B6F35CB32E8E38260E7627C6A58987103",
+    "Kind": "Literal",
+    "Text": {
+      "Log in to set up your hotbars.": "请先登录角色，再设置热键栏。",
+      "Showing your hotbars for the current job": "正在显示当前职业的热键栏",
+      "Showing your PvP hotbars": "正在显示 PvP 热键栏",
+      "Click a slot to set it up.": "点击一个栏位进行设置。"
+    }
+  },
+  {
+    "Type": "BossMod.ActionTweaks.CustomCombos.CustomComboTab",
+    "Method": "HelpText",
+    "Hash": "247A6636240B856EBA9E3CBA8039E50FA8BED395D28FD93FEF6916CEC2701BA1",
+    "Kind": "Literal",
+    "Text": {
+      "Combo hotbars: covered slots keep their own content, saved by vbm, on top of your normal hotbars. Use \"Show vanilla layout\" in the settings to edit the normal ones.": "连招热键栏会覆盖原有栏位，覆盖内容由 VBM 单独保存。要编辑原始热键栏，请在设置中启用「显示原始布局」。",
+      "Preset binding: the slot turns into whatever the autorotation preset wants to use, out of the actions you allow for it.": "绑定预设后，自动循环会从该栏位允许的技能中选出当前要使用的技能，并显示在此栏位。"
+    }
+  },
+  {
+    "Type": "BossMod.ActionTweaks.CustomCombos.CustomComboTab",
+    "Method": "DrawPending",
+    "Hash": "AA2FE9BEC6C0B33FBE4B44A05FEC3E59BFB5A8E467A3C31FCE087AEF0F287424",
+    "Kind": "Literal",
+    "Text": {
+      " action(s) waiting to be added to your combo hotbars when you unlock them:": " 个技能正在等待解锁，解锁后会添加到连招热键栏：",
+      "Discard waiting actions": "放弃待添加的技能",
+      "Dismiss": "关闭"
+    }
+  },
+  {
+    "Type": "BossMod.ActionTweaks.CustomCombos.CustomComboTab",
+    "Method": "DrawBarPicker",
+    "Hash": "C5CE58D80344232654E951D9716E8C35FE9FF4955370AD46C65503D81D5E4828",
+    "Kind": "Literal",
+    "Text": {
+      "Hotbars": "热键栏",
+      "Cross": "十字热键栏"
+    }
+  },
+  {
+    "Type": "BossMod.ActionTweaks.CustomCombos.CustomComboTab",
+    "Method": "DrawBarButtons",
+    "Hash": "56DFDBDA37E633C426B4CB5671D6F488877A9CD8673F9A53E02A5DFF4B20612B",
+    "Kind": "Literal",
+    "Text": {
+      " (shared)": " （共享）"
+    }
+  },
+  {
+    "Type": "BossMod.ActionTweaks.CustomCombos.CustomComboTab",
+    "Method": "BarSummary",
+    "Hash": "99E8415E145C413CA7B114725D21A86DD53E93D42DB819957ABA3808164DC1DA",
+    "Kind": "Literal",
+    "Text": {
+      " bound to presets": " 个栏位已绑定预设",
+      " combo hotbar slots": " 个连招热键栏栏位"
+    }
+  },
+  {
+    "Type": "BossMod.ActionTweaks.CustomCombos.CustomComboTab",
+    "Method": "BarName",
+    "Hash": "FF1F1F50F589EEF21AE360F08A30B0613CD817658B815FBF65FB6BA38B42E0FC",
+    "Kind": "Literal",
+    "Text": {
+      "Hotbar ": "热键栏 ",
+      "Cross hotbar ": "十字热键栏 "
+    }
+  },
+  {
+    "Type": "BossMod.ActionTweaks.CustomCombos.CustomComboTab",
+    "Method": "DrawBarHeader",
+    "Hash": "97AF6DFF3B724B748BBDC842C9EDBFE3EE3F9148DB937A37BD1BA1390A52B23B",
+    "Kind": "Literal",
+    "Text": {
+      "(shared)": "（共享）",
+      "Cover all": "全部覆盖",
+      "Uncover all": "全部取消覆盖"
+    }
+  },
+  {
+    "Type": "BossMod.ActionTweaks.CustomCombos.CustomComboTab",
+    "Method": "DrawSlot",
+    "Hash": "C3B23F3F09986891BE22C6A36D7678B5B4BBF182D0F2FD13ED9D2F2EAFB5AEB9",
+    "Kind": "Literal",
+    "Text": {
+      "\nCombo hotbar slot": "\n连招热键栏栏位",
+      "\nBound to ": "\n已绑定到 ",
+      " (disabled)": " （已停用）"
+    }
+  },
+  {
+    "Type": "BossMod.ActionTweaks.CustomCombos.CustomComboTab",
+    "Method": "DrawDetails",
+    "Hash": "FD36E00D8077B07995660D72F852B53CD853B2C3133CA076A62264D41718278D",
+    "Kind": "Literal",
+    "Text": {
+      ", slot ": "，栏位 "
+    }
+  },
+  {
+    "Type": "BossMod.ActionTweaks.CustomCombos.CustomComboTab",
+    "Method": "DrawCoverage",
+    "Hash": "14DA95ADDD0E56AC579089F8CF0C3161E1DD10FD99B011AD801D43CDB669E7C8",
+    "Kind": "Literal",
+    "Text": {
+      "Combo hotbar": "连招热键栏",
+      "Not covered, shows your normal hotbar": "未覆盖，显示原始热键栏",
+      "Covered: ": "已覆盖：",
+      "Cover": "覆盖",
+      "Uncover": "取消覆盖"
+    }
+  },
+  {
+    "Type": "BossMod.ActionTweaks.CustomCombos.CustomComboTab",
+    "Method": "DrawBinding",
+    "Hash": "B60DA7920B1DAAD1EBED92C81DE1C940BAB81D32D3FE93BB13943DD1951A1AF1",
+    "Kind": "Literal",
+    "Text": {
+      "Preset binding": "预设绑定",
+      "Preset:": "预设：",
+      "<not bound>": "<未绑定>",
+      "Enabled": "启用",
+      "Right now: works as usual": "当前按原有方式使用",
+      "Right now: ": "当前：",
+      " on ": " → ",
+      "Allowed actions": "允许使用的技能",
+      "Search...": "搜索…",
+      "Tick all": "全选",
+      "Untick all": "全不选",
+      "lv": "等级 "
+    }
+  },
+  {
+    "Type": "BossMod.BossModuleConfigWindow",
+    "Method": "DrawEncounterTab",
+    "Hash": "C09259F116EF84F5D235E01E53267F96AEF89D02ED30E77905859D41F41DA0CE",
+    "Kind": "Literal",
+    "Text": {
+      "This module does not expose any configuration": "此模块没有可调整的设置。"
+    }
+  },
+  {
+    "Type": "BossMod.AboutTab",
+    "Method": "Draw",
+    "Hash": "A5FA198A11EA2EAFA1992AF458A13CCAD74E7E8C83B5846788A388DEE9CD4871",
+    "Kind": "Literal",
+    "Text": {
+      "Boss Mod (vbm) provides boss fight radar, auto-rotation, cooldown planning, and AI. All of its modules can be toggled individually. Support for it can be found in the Discord server linked at the bottom of this tab.": "Boss Mod (vbm) 提供首领战雷达、自动循环、技能规划和 AI。各模块可分别启用或停用。如需帮助，请通过本页底部的链接加入 Discord 服务器。",
+      "Show changelog": "查看更新日志",
+      "Version ": "版本 ",
+      "Radar": "雷达",
+      "Provides an on-screen window that contains an area mini-map showing player positions, boss position(s), various imminent AoEs, and other mechanics.": "在屏幕上显示战斗区域的小地图，标出玩家和首领的位置、即将出现的范围攻击及其他机制。",
+      "Useful because you don't have to remember what ability names mean.": "无需记住每个技能名称对应的机制。",
+      "See exactly whether you're getting clipped by incoming AoE or not.": "可以直接看出自己是否会被即将到来的范围攻击命中。",
+      "Enabled for supported bosses, visible in the \"Supported Bosses\" tab.": "支持的首领会启用雷达，具体名单见「支持的首领」页。",
+      "Autorotation": "自动循环",
+      "Executes fully optimal rotations to the best of its ability.": "尽可能执行最优输出循环。",
+      "Go to the \"Autorotation Presets\" tab to create a preset.": "请在「自动循环预设」页创建预设。",
+      "Maturity of each rotation module is present in a tooltip.": "将鼠标悬停在循环模块上可查看完成度。",
+      "Guide for using this feature can be found on the project's GitHub wiki.": "项目的 GitHub Wiki 提供此功能的使用指南。",
+      "CD Planner": "技能规划",
+      "Creates a CD plan for supported bosses.": "为支持的首领创建技能规划。",
+      "Replaces autorotations in specific fights.": "在指定战斗中替代自动循环。",
+      "Allows you to time specific abilities to cast at specific times.": "可指定各项技能的使用时机。",
+      "Automates movement during boss fights.": "在首领战中自动移动。",
+      "Automatically moves your character based on safe zones determined by a boss's module, visible on the radar.": "首领模块会在雷达上标出安全区域，AI 会据此自动移动角色。",
+      "Should not be used in any group content.": "请勿在任何组队内容中使用。",
+      "Can be hooked by other plugins to automate entire duties.": "其他插件可调用此功能来自动完成整个副本。",
+      "Replays": "战斗回放",
+      "Useful for creating boss modules, analyzing problems with them, and making CD plans.": "便于开发首领模块、排查模块问题和制定技能规划。",
+      "When asking for help, make sure to provide a replay! Please note that replays will contain your player name!": "求助时请附上录像。请注意，录像中会包含你的角色名！",
+      "Enabled in Settings > General > Replays > Show replay management UI (or enable auto recording).": "在「设置 → 通用 → 录像」中启用「显示录像管理界面」或自动录制。",
+      "Files are located in '": "文件保存在 '",
+      "Boss Mod Repository": "Boss Mod 代码仓库",
+      "Boss Mod Wiki Tutorials": "Boss Mod Wiki 教程",
+      "Open Replay Folder": "打开录像文件夹"
+    }
+  },
+  {
+    "Type": "BossMod.ModuleViewer",
+    "Method": "DrawFilters",
+    "Hash": "33447D5E3B921EC4976A20091812F2F8BF3DE7A871A81469567AEAF877594536",
+    "Kind": "Literal",
+    "Text": {
+      "Search:": "搜索：",
+      "Expansion": "版本",
+      "Category": "类别"
+    }
+  },
+  {
+    "Type": "BossMod.ModuleViewer",
+    "Method": "DrawSearchBar",
+    "Hash": "52351CAE13312DB34C014F1E39714BA565CCA3AB90EAB228F3526C144C88FF88",
+    "Kind": "Literal",
+    "Text": {
+      "e.g. \"Ultimate\"": "例如「绝境战」",
+      "Type here to search for any specific instance by its respective title.": "在此输入副本名称进行搜索。"
+    }
+  },
+  {
+    "Type": "BossMod.ModuleViewer",
+    "Method": "DrawFilter",
+    "Hash": "B66E8915046A0D13E34FE7D7ECB93B46BBF078696A34D45313BAC5A98BD93407",
+    "Kind": "Literal",
+    "Text": {
+      "All modules in this category are disabled. Individual module settings are ignored.": "此类别的模块已全部停用，单个模块的设置不会生效。"
+    }
+  },
+  {
+    "Type": "BossMod.ModuleViewer",
+    "Method": "DrawModules",
+    "Hash": "8E83393EE8784A1792BE07D6E9536469F593CD7A373D1EF3FA9B670B3E8A7D38",
+    "Kind": "Literal",
+    "Text": {
+      " WIP)": " 个开发中)",
+      "Complete": "已完成",
+      "WIP: some mechanics may be missing or wrong. Only loaded with \"Allow WIP modules\" enabled.": "开发中，部分机制可能缺失或有误。仅在启用「允许加载开发中的模块」后加载。",
+      "CD plans L": "技能规划 Lv."
+    }
+  },
+  {
+    "Type": "BossMod.ModuleViewer",
+    "Method": "ModuleHelpText",
+    "Hash": "1DB4421E324455128A44823A42791D99A5FB6626E8373F33C45CBA44590BC46E",
+    "Kind": "Literal",
+    "Text": {
+      "Cooldown planning: ": "技能规划：",
+      "not supported": "不支持",
+      "Contributors: ": "贡献者："
+    }
+  },
+  {
+    "Type": "BossMod.ModuleViewer",
+    "Method": "ModulePlansPopup",
+    "Hash": "602CD3B38CB8264FB1F727110D97BABF9624619248AC400FB7DCF6534A5DC3DD",
+    "Kind": "Literal",
+    "Text": {
+      "Export...": "导出…",
+      "Edit ": "编辑 ",
+      "New plan for ": "为以下职业新建规划："
+    }
+  },
+  {
+    "Type": "BossMod.ModuleViewer+<>c__DisplayClass23_0",
+    "Method": "<DrawExpansionFilters>b__1",
+    "Hash": "AF2586A02187A2C864A0430BDDE579C1FD9186B9CC88CFFD5EAA6ED12B6DB6FD",
+    "Kind": "Literal",
+    "Text": {
+      "Hide expansion": "隐藏此版本",
+      "LMB": "鼠标左键",
+      "Hide other expansions": "隐藏其他版本",
+      "Shift + RMB": "Shift + 鼠标右键"
+    }
+  },
+  {
+    "Type": "BossMod.ModuleViewer+<>c__DisplayClass24_1",
+    "Method": "<DrawContentTypeFilters>b__1",
+    "Hash": "DEA7CA47B487FCBF000EEF62D7A05CF69291165E3E89F3CAC2702E728839B760",
+    "Kind": "Literal",
+    "Text": {
+      "Hide category": "隐藏此类别",
+      "LMB": "鼠标左键",
+      "Hide other categories": "隐藏其他类别",
+      "Shift + RMB": "Shift + 鼠标右键",
+      "Disable all modules in this category": "停用此类别中的全部模块"
+    }
+  },
+  {
+    "Type": "BossMod.CooldownPlannerColumns",
+    "Method": "DrawPhaseControls",
+    "Hash": "78423D9C8747D978C40E6B039943684A9DB3A298A10E291114767DCB55123A74",
+    "Kind": "Literal",
+    "Text": {
+      "Current phase: ": "当前阶段：",
+      "Current branch: ": "当前分支："
+    }
+  },
+  {
+    "Type": "BossMod.Autorotation.TargetingRenderer",
+    "Method": "DrawLabel",
+    "Hash": "EA9734ED1B9046792E1DA69C10BE246FD6E1CD5460BE5DE4B8F407D32553CBBF",
+    "Kind": "Literal",
+    "Text": {
+      "Targeting": "选敌",
+      "These settings only affect what the rotation module chooses to use actions on. Regardless of which one you choose, this module will not change your in-game target ('hard target').\n\nFor a module that will automatically change your hard target, use AI -> Automatic targeting.": "此设置只影响循环模块对谁使用技能。无论选择哪一项，都不会切换你在游戏中选中的目标（硬目标）。\n\n如需自动切换游戏中的目标，请使用「AI → 自动选敌」。"
+    }
+  },
+  {
+    "Type": "BossMod.Autorotation.TargetingRenderer",
+    "Method": "DrawValue",
+    "Hash": "9222F7147EB9ADA9B50A3623A409F08AA28B384A33674B67000122597154D7CA",
+    "Kind": "Literal",
+    "Text": {
+      "Automatically pick best target": "自动选择最合适的目标",
+      "Make sure player's target is hit": "确保技能命中玩家选中的目标",
+      "Do nothing if the player doesn't have a target": "玩家未选中目标时不执行任何操作"
+    }
+  },
+  {
+    "Type": "BossMod.Autorotation.FakeFloatRenderer",
+    "Method": "DrawValue",
+    "Hash": "25D6BF38C0B6A2C1A33F23B45B8CD67DA0AD159E2CE3914F138DB95BAE863BB9",
+    "Kind": "Literal",
+    "Text": {
+      "Stay on edge of hitbox": "停在目标判定圈边缘"
+    }
+  }
+]

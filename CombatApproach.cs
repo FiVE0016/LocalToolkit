@@ -26,7 +26,6 @@ internal sealed unsafe class CombatApproach : IDisposable
     private const int MoveTimeout = 2_500;
     private const int RetryDelay = 5_000;
     internal const int RetryWindow = 20_000;
-    private static readonly Guid VerifiedNavmesh = new("e6daecce-ebbc-4416-85db-8da4723c0d80");
 
     private static readonly InputId[] ManualMovementBindings =
     [
@@ -194,10 +193,11 @@ internal sealed unsafe class CombatApproach : IDisposable
         if (retries >= 2)
             return;
 
-        var provider = AppDomain.CurrentDomain.GetAssemblies().FirstOrDefault(candidate =>
-            candidate.GetName().Name == "vnavmesh" && candidate.ManifestModule.ModuleVersionId == VerifiedNavmesh &&
-            pi.GetPlugin(candidate) is { IsLoaded: true });
-        if (provider == null || !NavigationAvailable() || NavigationBusy(includeNavQueries: true))
+        // The IPC contract, current provider identity and route ownership matter, not its build ID.
+        if (!NavigationAvailable() || NavigationBusy(includeNavQueries: true))
+            return;
+        var provider = AppDomain.CurrentDomain.GetAssemblies().SingleOrDefault(IsCurrentProvider);
+        if (provider == null || remainingWaypoints.InvokeFunc() is not { Count: 0 })
             return;
 
         var cancellation = new CancellationTokenSource();
@@ -233,7 +233,7 @@ internal sealed unsafe class CombatApproach : IDisposable
             return;
         }
         running.HardTarget = hardTarget;
-        if (now >= running.Deadline || pi.GetPlugin(running.Provider) is not { IsLoaded: true } ||
+        if (now >= running.Deadline || !IsCurrentProvider(running.Provider) ||
             !NavigationAvailable())
         {
             End("已超时或导航不可用");
@@ -293,7 +293,8 @@ internal sealed unsafe class CombatApproach : IDisposable
             End("未找到可用的短距离路径");
             return;
         }
-        running.Route = waypoints;
+        // Do not let a provider that consumes the submitted list change the ownership evidence.
+        running.Route = [.. waypoints];
         running.Deadline = now + MoveTimeout;
         move.InvokeAction(waypoints, false);
         if (!OwnsPath(running))
@@ -372,11 +373,14 @@ internal sealed unsafe class CombatApproach : IDisposable
     private bool NavigationBusy(bool includeNavQueries) => pathRunning.InvokeFunc() || simplePathfinding.InvokeFunc() ||
         (includeNavQueries && navPathfinding.InvokeFunc());
 
-    private bool OwnsPath(Attempt current) => current.Route is { } route &&
-        pi.GetPlugin(current.Provider) is { IsLoaded: true } && remainingWaypoints.HasFunction &&
-        MatchesSuffix(route, remainingWaypoints.InvokeFunc());
+    private bool IsCurrentProvider(Assembly candidate) => candidate.GetName().Name == "vnavmesh" &&
+        pi.GetPlugin(candidate) is { IsLoaded: true, InternalName: "vnavmesh" };
 
-    // The verified vnavmesh version returns a copy of the remaining ground-route waypoints in order.
+    private bool OwnsPath(Attempt current) => current.Route is { } route &&
+        IsCurrentProvider(current.Provider) && remainingWaypoints.HasFunction &&
+        remainingWaypoints.InvokeFunc() is { } remaining && MatchesSuffix(route, remaining);
+
+    // A new provider may represent paths differently. Never stop a path we cannot match.
     internal static bool MatchesSuffix(IReadOnlyList<Vector3> submitted, IReadOnlyList<Vector3> remaining)
     {
         if (remaining.Count == 0 || remaining.Count > submitted.Count)

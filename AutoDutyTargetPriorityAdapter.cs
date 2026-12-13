@@ -25,32 +25,36 @@ internal sealed class AutoDutyTargetPriorityAdapter(IDalamudPluginInterface pi, 
     private ulong selectedTarget;
     private long nextCheck;
     private long nextWarning;
+    private string? issue;
 
     internal string? Hold()
     {
-        if (binding is { } installed && pi.GetPlugin(installed.Target.DeclaringType!.Assembly) is { IsLoaded: true })
-        {
-            Volatile.Write(ref current, this);
-            return null;
-        }
-
-        var now = Environment.TickCount64;
-        if (now < nextCheck)
-            return null;
-        nextCheck = now + 2_000;
-
         try
         {
+            if (client.TerritoryType != 363)
+            {
+                Release();
+                RemovePatch();
+                nextCheck = 0;
+                return issue = null;
+            }
+            if (binding is { } installed && pi.GetPlugin(installed.Target.DeclaringType!.Assembly) is { IsLoaded: true })
+            {
+                Volatile.Write(ref current, this);
+                return null;
+            }
             Release();
             RemovePatch();
-            if (client.TerritoryType != 363)
-                return null;
+            var now = Environment.TickCount64;
+            if (now < nextCheck) return issue;
+            nextCheck = now + 2_000;
+            issue = null;
             foreach (var assembly in AppDomain.CurrentDomain.GetAssemblies())
             {
                 if (assembly.GetName().Name != "AutoDuty" || pi.GetPlugin(assembly) is not { IsLoaded: true })
                     continue;
                 if (!Supports(assembly))
-                    return "当前 AutoDuty 版本尚未验证腐坏遗迹开怪步骤。";
+                    return issue = "当前 AutoDuty 的腐坏遗迹开怪步骤与已验证接口不符。";
 
                 var candidate = new Binding(assembly);
                 candidate.Install();
@@ -62,7 +66,7 @@ internal sealed class AutoDutyTargetPriorityAdapter(IDalamudPluginInterface pi, 
         catch (Exception error)
         {
             Warn(error);
-            return "暂时无法协调腐坏遗迹的 AutoDuty 开怪步骤。";
+            return issue = "暂时无法协调腐坏遗迹的 AutoDuty 开怪步骤。";
         }
 
         return null;
@@ -75,8 +79,34 @@ internal sealed class AutoDutyTargetPriorityAdapter(IDalamudPluginInterface pi, 
         selectedTarget = 0;
     }
 
-    internal static bool Supports(Assembly assembly) => assembly.GetName().Name == "AutoDuty" &&
-        SupportedAutoDuty.Contains(assembly.ManifestModule.ModuleVersionId);
+    internal static bool Supports(Assembly assembly)
+    {
+        if (assembly.GetName().Name != "AutoDuty") return false;
+        if (SupportedAutoDuty.Contains(assembly.ManifestModule.ModuleVersionId)) return true;
+        try
+        {
+            var methods = RouteMethods.Resolve(assembly);
+            return PluginCompatibility.MatchesMethods(assembly, methods.Target, methods.Chat, methods.Check);
+        }
+        catch (Exception) { return false; }
+    }
+
+    // Generated closure numbers can change on unrelated edits. A unique signature
+    // locates each candidate, but authorization still requires the verified code.
+    private sealed record RouteMethods(MethodInfo Target, MethodInfo Chat, MethodInfo Check)
+    {
+        internal static RouteMethods Resolve(Assembly assembly)
+        {
+            var manager = assembly.GetType("AutoDuty.Managers.ActionsManager", throwOnError: true)!;
+            var closures = manager.GetNestedTypes(BindingFlags.NonPublic);
+            MethodInfo Closure(string name, Type result) => closures
+                .Select(type => type.GetMethod(name, Instance | BindingFlags.DeclaredOnly, Type.EmptyTypes))
+                .Single(method => method?.ReturnType == result && !method.IsGenericMethod)!;
+            var check = manager.GetMethod("TargetCheck", Instance, [typeof(IGameObject)]);
+            if (check?.ReturnType != typeof(bool)) throw new MissingMethodException(manager.FullName, "TargetCheck");
+            return new(Closure("<Target>b__1", typeof(bool)), Closure("<ChatCommand>b__0", typeof(void)), check);
+        }
+    }
 
     private static bool CaptureRouteTarget(object __instance, ref bool __result)
     {
@@ -202,11 +232,11 @@ internal sealed class AutoDutyTargetPriorityAdapter(IDalamudPluginInterface pi, 
         internal Binding(Assembly assembly)
         {
             var pluginType = assembly.GetType("AutoDuty.AutoDuty", throwOnError: true)!;
-            var manager = assembly.GetType("AutoDuty.Managers.ActionsManager", throwOnError: true)!;
-            var targetDelegate = manager.GetNestedType("<>c__DisplayClass33_0", BindingFlags.NonPublic)!;
-            var chatDelegate = manager.GetNestedType("<>c__DisplayClass19_0", BindingFlags.NonPublic)!;
-            Target = targetDelegate.GetMethod("<Target>b__1", Instance)!;
-            chat = chatDelegate.GetMethod("<ChatCommand>b__0", Instance)!;
+            var methods = RouteMethods.Resolve(assembly);
+            Target = methods.Target;
+            chat = methods.Chat;
+            var targetDelegate = Target.DeclaringType!;
+            var chatDelegate = chat.DeclaringType!;
             TargetDataId = targetDelegate.GetField("objectDataId", Instance)!;
             TargetObject = targetDelegate.GetField("gameObject", Instance)!;
             ChatAction = chatDelegate.GetField("action", Instance)!;
@@ -217,6 +247,12 @@ internal sealed class AutoDutyTargetPriorityAdapter(IDalamudPluginInterface pi, 
             Index = pluginType.GetField("indexer", Instance)!;
             name = ChatAction.FieldType.GetProperty("Name", Instance)!;
             arguments = ChatAction.FieldType.GetProperty("Arguments", Instance)!;
+            if (TargetDataId?.FieldType != typeof(string) || TargetObject?.FieldType != typeof(IGameObject) ||
+                Plugin?.PropertyType != pluginType || Actions?.PropertyType != typeof(List<>).MakeGenericType(ChatAction.FieldType) ||
+                PathFile?.FieldType != typeof(string) || PathAction?.FieldType != ChatAction.FieldType ||
+                Index?.FieldType != typeof(int) || name?.PropertyType != typeof(string) ||
+                arguments?.PropertyType != typeof(List<string>))
+                throw new InvalidOperationException("AutoDuty 路线步骤数据结构已变化。");
 
             var harmonyAssembly = BossTargetPriorityAdapter.LoadVerifiedHarmony();
             var harmonyType = harmonyAssembly.GetType("HarmonyLib.Harmony", throwOnError: true)!;

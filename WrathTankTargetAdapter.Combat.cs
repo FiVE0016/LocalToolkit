@@ -19,11 +19,18 @@ internal sealed partial class WrathTankTargetAdapter
     private bool MayAssistCombat() => CombatAssistanceEnabled && !disposed && framework.IsInFrameworkUpdateThread &&
         wrath != null && IsPvE() && borrowedTarget?.Invoke() != true && !automationPaused();
 
-    private static bool IsDpsMode(Enum? mode) => mode?.GetType().FullName == "WrathCombo.API.Enum.DPSRotationMode";
+    private static string? DpsModeName(Enum? mode) => mode?.GetType().FullName == "WrathCombo.API.Enum.DPSRotationMode"
+        ? Enum.GetName(mode.GetType(), mode) : null;
 
-    private bool IsWrathManual(Enum? mode) => IsDpsMode(mode) && (Convert.ToInt32(mode) == 0 ||
-        (Convert.ToInt32(mode) == 5 && objects.LocalPlayer is { } player && player.ClassJob.IsValid &&
-         player.ClassJob.Value.Role == 1));
+    private static bool IsDpsMode(Enum? mode) => DpsModeName(mode) is "Manual" or "Tank_Target" ||
+        (mode != null && IsAutomatic(mode));
+
+    private bool IsWrathManual(Enum? mode) => DpsModeName(mode) switch
+    {
+        "Manual" => true,
+        "Tank_Target" => objects.LocalPlayer is { } player && player.ClassJob.IsValid && player.ClassJob.Value.Role == 1,
+        _ => false,
+    };
 
     private ulong WrathLock(Enum? mode)
     {
@@ -66,6 +73,8 @@ internal sealed partial class WrathTankTargetAdapter
 
             var mode = binding.ReadDpsMode();
             var locked = adapter.WrathLock(mode);
+            if (locked == 0 && !IsDpsMode(mode))
+                return adapter.ReportInvinciblePause(ref adapter.wrathPausedForInvincibility, "WrathCombo", null);
             if (locked != 0 || adapter.IsWrathManual(mode))
             {
                 adapter.nextInvincibleCheck = 0;
@@ -133,17 +142,19 @@ internal sealed partial class WrathTankTargetAdapter
     {
         if (IsDpsMode(mode) && GetWrathManualSingleTarget() is { } locked)
             return locked;
-        if (current != null)
-            return current;
         var adapter = Volatile.Read(ref active);
         try
         {
+            if (adapter != null && adapter.TryChooseTwoEnemyTarget(mode, button, current, false, out var preferred))
+                return preferred;
+            if (current != null)
+                return current;
             if (adapter?.ApproachEnabled == true && IsDpsMode(mode) && !adapter.IsWrathManual(mode) &&
                 adapter.MayAssistCombat() && adapter.WrathLock(mode) == 0 && adapter.wrath is { } binding)
                 return adapter.FindBlockedWrathTarget(binding, button);
         }
         catch (Exception error) { adapter?.Warn(error); }
-        return null;
+        return current;
     }
 
     private static bool ShouldYieldWrathAreaWithoutTarget(Enum mode)
