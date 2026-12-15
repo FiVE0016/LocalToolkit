@@ -207,7 +207,7 @@ internal static class MaintenanceHelpTopics
 
     internal static readonly HelpTopic Positional = new(
         "身位诊断与 CSV 日志",
-        "把战斗中的站位和支持技能的身位结果写到 CSV，便于在战斗后复盘。",
+        "把战斗中的站位和支持技能的身位结果写到 CSV，便于在战斗后复盘。记录开关与「战斗 → 近战自动身位」相互独立。",
         [
             "每次加载后默认关闭记录。输入 /ppmon on 开始本次记录，输入 /ppmon off 暂停。启用后会记录时间、游戏内坐标和技能，targetId 用本次加载期间的代号表示。",
             "输入 /ppmon status 查看开关、记录器状态、身位事件计数、丢弃行数和最近事件。",

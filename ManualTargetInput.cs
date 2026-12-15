@@ -294,12 +294,17 @@ internal sealed unsafe class ManualTargetInput : IDisposable
                 intent = Intent.Select;
                 break;
             }
-        if (input->IsInputIdPressed(InputId.CANCEL) || input->IsInputIdPressed(InputId.PAD_CANCEL) ||
-            input->IsInputIdPressed(InputId.ESC))
+        if (ClearPressed(input))
             intent |= Intent.Clear;
         var softTarget = input->IsInputIdPressed(InputId.PAD_OK) ? Id(system->GetSoftTarget()) : 0;
         return new(intent, softTarget);
     }
+
+    internal static bool ClearPressed() => ClearPressed(UIInputData.Instance());
+
+    private static bool ClearPressed(UIInputData* input) => input != null &&
+        (input->IsInputIdPressed(InputId.CANCEL) || input->IsInputIdPressed(InputId.PAD_CANCEL) ||
+         input->IsInputIdPressed(InputId.ESC));
 
     private bool MouseEdge(UIInputData* input, out uint frame)
     {

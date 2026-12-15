@@ -22,6 +22,8 @@ internal sealed unsafe class CastCoordinator : IDisposable
     private readonly Action<bool> setEnabled;
     private readonly BossMovement boss;
     private readonly ManualTargetGuard targetGuard;
+    private readonly CliffGuardModule? cliffGuard;
+    private readonly PvpCombatModule? pvp;
     private readonly CastWindow window = new();
     private readonly RetryGuard retries = new();
     private bool sampling;
@@ -36,7 +38,8 @@ internal sealed unsafe class CastCoordinator : IDisposable
     internal CastCoordinator(IDalamudPluginInterface pi, IGameInteropProvider interop, IFramework framework,
         IClientState client, ICondition condition, IObjectTable objects, ICommandManager commands,
         IChatGui chat, IPluginLog log, ITargetManager targets, IDataManager data,
-        Func<bool> enabled, Action<bool> setEnabled)
+        Func<bool> enabled, Action<bool> setEnabled, CliffGuardModule? cliffGuard = null,
+        PvpCombatModule? pvp = null)
     {
         this.framework = framework;
         this.client = client;
@@ -47,6 +50,8 @@ internal sealed unsafe class CastCoordinator : IDisposable
         this.log = log;
         this.enabled = enabled;
         this.setEnabled = setEnabled;
+        this.cliffGuard = cliffGuard;
+        this.pvp = pvp;
         boss = new(pi);
         targetGuard = new(pi, client, framework, targets, objects, data, log);
         use = interop.HookFromAddress<ActionManager.Delegates.UseAction>(
@@ -157,18 +162,34 @@ internal sealed unsafe class CastCoordinator : IDisposable
         ActionManager.UseActionMode mode, uint combo, bool* area)
     {
         if (targetGuard.ShouldPauseAutomaticAction() || !targetGuard.TryRoute(self, type, id, ref target) ||
+            cliffGuard?.BlockDash(self, type, id, target, null, executing: false) == true ||
             (mode == ActionManager.UseActionMode.None && ShouldBlock(self, type, id, true)))
         {
             if (area != null) *area = false;
             return false;
         }
-        return use.Original(self, type, id, target, extra, mode, combo, area);
+        var observeEmpty = false;
+        var deferred = false;
+        if (pvp != null && type == ActionType.Action &&
+            mode is ActionManager.UseActionMode.None or ActionManager.UseActionMode.Combo &&
+            !pvp.TryRoute(self, ref id, ref target, out observeEmpty, out deferred))
+        {
+            if (deferred) pvp.ObserveDeferredInput(false);
+            if (area != null) *area = false;
+            return false;
+        }
+        var before = deferred ? self->LastUsedActionSequence : (ushort)0;
+        var accepted = use.Original(self, type, id, target, extra, mode, combo, area);
+        if (deferred) pvp?.ObserveDeferredInput(accepted, id, self->LastUsedActionSequence != before && !self->ActionQueued);
+        if (accepted && observeEmpty) pvp?.ObserveEmptyCast(id, false);
+        return accepted;
     }
 
     private bool UseAtLocation(ActionManager* self, ActionType type, uint id, ulong target,
         Vector3* pos, uint extra, byte flags)
     {
         if (targetGuard.ShouldPauseAutomaticAction() || !targetGuard.TryRoute(self, type, id, ref target, pos) ||
+            cliffGuard?.BlockDash(self, type, id, target, pos, executing: true) == true ||
             ShouldBlock(self, type, id, false)) return false;
         var watch = enabled() && sampling && type == ActionType.Action && framework.IsInFrameworkUpdateThread && self != null;
         var sequence = watch ? self->LastUsedActionSequence : (ushort)0;

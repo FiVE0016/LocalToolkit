@@ -81,7 +81,7 @@ internal sealed partial class WrathTankTargetAdapter : IDisposable
     internal bool ApproachEnabled => preferences.Current.ApproachBlockedTarget;
     internal bool CombatAssistanceEnabled => InvincibleEnabled || ApproachEnabled;
     private bool NeedsSelection => Enabled || ManualSingleTargetOnly || CombatAssistanceEnabled ||
-        TwoEnemyMode != TwoEnemySingleTargetMode.Off;
+        TwoEnemyMode != TwoEnemySingleTargetMode.Off || preferences.Current.AutoAoePosition;
     private bool AnyEnabled => NeedsSelection || ReserveTankInvulnerability;
     internal string Status => status;
 
@@ -122,6 +122,7 @@ internal sealed partial class WrathTankTargetAdapter : IDisposable
     {
         if (disposed || !daily.Ready)
             return;
+        if (!preferences.Current.AutoAoePosition) areaSample = default;
 
         try
         {
@@ -547,6 +548,7 @@ internal sealed partial class WrathTankTargetAdapter : IDisposable
 
     private void ReleaseTargeting()
     {
+        areaSample = default;
         ResetTwoEnemySelection();
         wrath = null;
         movingUntil = 0;

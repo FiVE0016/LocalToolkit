@@ -31,7 +31,7 @@ internal sealed unsafe class CombatApproach : IDisposable
     [
         InputId.MOVE_FORE, InputId.MOVE_BACK, InputId.MOVE_LEFT, InputId.MOVE_RIGHT,
         InputId.MOVE_STRIFE_L, InputId.MOVE_STRIFE_R, InputId.MOVE_AND_STEER,
-        InputId.AUTORUN_KEY, InputId.AUTORUN_PAD, InputId.JUMP, InputId.ESC, InputId.PAD_CANCEL,
+        InputId.AUTORUN_KEY, InputId.AUTORUN_PAD,
     ];
 
     private readonly record struct Intent(uint Action, ulong Target, long At);
@@ -350,11 +350,16 @@ internal sealed unsafe class CombatApproach : IDisposable
         return map == null || map->IsPlayerMoving;
     }
 
-    private static bool ManualMovement()
+    internal bool Busy => attempt != null || request.HasValue;
+
+    internal static bool ManualMovement(bool includeInterrupts = true)
     {
         var input = UIInputData.Instance();
         if (input == null)
             return true;
+        if (includeInterrupts && (input->IsInputIdDownIgnoreGamepadModifier(InputId.JUMP) ||
+            input->IsInputIdDownIgnoreGamepadModifier(InputId.ESC) ||
+            input->IsInputIdDownIgnoreGamepadModifier(InputId.PAD_CANCEL))) return true;
         foreach (var binding in ManualMovementBindings)
             if (input->IsInputIdDownIgnoreGamepadModifier(binding))
                 return true;

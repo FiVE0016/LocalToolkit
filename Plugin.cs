@@ -17,9 +17,16 @@ public sealed class Plugin : IDalamudPlugin
     private readonly WindowManagerModule? windowManager;
     private readonly IconFixModule? iconFix;
     private readonly WrathIpcStatus? wrathIpcStatus;
+    private readonly WrathPvpMonkFix? pvpMonkFix;
+    private readonly PvpCombatModule? pvpCombat;
     private readonly TargetPriorityModule? targetPriority;
     private readonly WrathTankTargetAdapter? wrathTankTarget;
     private readonly CombatApproach? combatApproach;
+    private readonly MeleePositionalModule? positionals;
+    private readonly JobGaugeLayerModule? jobGauges;
+    private readonly QuickPanelLayerModule? quickPanel;
+    private readonly AoePositionModule? areaPosition;
+    private readonly CliffGuardModule? cliffGuard;
     private readonly GlamourOutfitModule? glamourOutfits;
     private readonly CabinetAutoStore? cabinetAutoStore;
     private readonly AutoPotionModule? autoPotion;
@@ -37,11 +44,13 @@ public sealed class Plugin : IDalamudPlugin
         IObjectTable objects, ITargetManager targets, IDataManager data,
         ICommandManager commands, IChatGui chat, IPluginLog log, IFramework framework,
         IAddonLifecycle lifecycle, IGameGui gameGui, IClientState clientState, ICondition condition, ISigScanner scanner,
-        IGameConfig gameConfig, IKeyState keys)
+        IGameConfig gameConfig, IKeyState keys, IDutyState dutyState, IPartyList party)
     {
         this.commands = commands;
         var preferences = new ToolboxPreferences(LoadPreferences(pi, log), pi.SavePluginConfig);
         daily = new DailyStartup(pi, framework, preferences, log);
+        try { pvpMonkFix = new(daily, pi, preferences, framework, log); }
+        catch (Exception error) { log.Warning("[PvP] 武僧连击补丁未加载。{Error}", DiagnosticPrivacy.Error(error)); }
         try { translations = new PluginTranslationManager(daily, preferences, pi, framework, log); }
         catch (Exception error) { log.Warning(error, "插件汉化管理器未加载。"); }
         try
@@ -55,6 +64,12 @@ public sealed class Plugin : IDalamudPlugin
         var incomingAutoTarget = new IncomingAutoTargetModule(gameConfig, framework, clientState, log);
         try
         {
+            pvpCombat = new(preferences, daily, pi, framework, clientState, condition, objects, targets, party,
+                data, commands, chat, log, dutyState, () => movementCast?.SkillGuardReady == true);
+        }
+        catch (Exception ex) { log.Warning("[PvP] 选敌未加载。{Error}", DiagnosticPrivacy.Error(ex)); }
+        try
+        {
             sheathedAutomation = new SheathedAutomationModule(daily, pi, preferences, framework, clientState, condition, objects, log,
                 () => targetPriority?.HasManualAttackTarget() == true);
         }
@@ -64,8 +79,14 @@ public sealed class Plugin : IDalamudPlugin
         }
         try
         {
+            cliffGuard = new(preferences, framework, interop, gameConfig, clientState, condition, objects, log, data,
+                () => movementCast?.SkillGuardReady == true);
+        }
+        catch (Exception ex) { log.Warning("悬崖保护未加载。{Error}", DiagnosticPrivacy.Error(ex)); }
+        try
+        {
             movementCast = new MovementCastModule(pi, preferences, interop, framework, clientState, condition,
-                objects, commands, chat, log, targets, data);
+                objects, commands, chat, log, targets, data, cliffGuard, pvpCombat);
         }
         catch (Exception ex)
         {
@@ -119,10 +140,35 @@ public sealed class Plugin : IDalamudPlugin
         }
         try
         {
+            if (targetPriority != null && sheathedAutomation != null)
+            {
+                positionals = new(pi, preferences, daily, framework, clientState, condition, objects, targets, data,
+                    log, targetPriority, sheathedAutomation, combatApproach, wrathTankTarget);
+                targetPriority.Positionals = positionals;
+            }
+        }
+        catch (Exception ex) { log.Warning("近战身位协调未加载。{Error}", DiagnosticPrivacy.Error(ex)); }
+        try
+        {
+            if (targetPriority != null && sheathedAutomation != null && wrathTankTarget != null)
+            {
+                areaPosition = new(pi, preferences, daily, framework, clientState, condition, objects, targets, data,
+                    log, targetPriority, sheathedAutomation, combatApproach, wrathTankTarget);
+                targetPriority.AreaPosition = areaPosition;
+            }
+        }
+        catch (Exception ex) { log.Warning("群攻自动站位未加载。{Error}", DiagnosticPrivacy.Error(ex)); }
+        try { jobGauges = new(preferences, framework, clientState, gameGui, lifecycle, log); }
+        catch (Exception ex) { log.Warning("职业量谱置底未加载。{Error}", DiagnosticPrivacy.Error(ex)); }
+        try { quickPanel = new(preferences, framework, clientState, gameGui, lifecycle, log); }
+        catch (Exception ex) { log.Warning("快捷面板置顶未加载。{Error}", DiagnosticPrivacy.Error(ex)); }
+        try
+        {
             monitor = new MonitorModule(pi, interop, objects, targets, data, chat, log, framework, condition)
             {
                 ObserveTankDamage = () => wrathTankTarget?.Enabled == true,
                 TankDamage = (caster, enemy) => wrathTankTarget?.ObserveDamage(caster, enemy),
+                PvpObserver = pvpCombat,
             };
             ppmonCommand = commands.AddHandler("/ppmon", new CommandInfo(monitor.OnCommand)
             {
@@ -226,15 +272,18 @@ public sealed class Plugin : IDalamudPlugin
         try
         {
             windowManager = new WindowManagerModule(pi, commands, log, framework, clientState, condition, interop,
+                new DutyGuideTitle(clientState, dutyState, data),
                 installerIcons => MaintenancePanel.DrawMaintenance(retry, iconFix, squadron, installerIcons, idleKeepAlive, session, daily),
                 () => MaintenancePanel.DrawCombat(targetPriority, sheathedAutomation, incomingAutoTarget, movementCast, wrathTankTarget,
-                    playerUtility, daily),
+                    playerUtility, daily, positionals, jobGauges, cliffGuard, quickPanel, areaPosition),
                 () => MaintenancePanel.DrawItems(autoPotion, glamourOutfits, cabinetAutoStore),
                 () =>
                 {
                     if (translations != null) translations.Draw();
                     else Dalamud.Bindings.ImGui.ImGui.TextWrapped("插件汉化未加载，请查看卫月日志。");
-                });
+                },
+                drawPvp: () => MaintenancePanel.DrawPvp(pvpMonkFix, pvpCombat),
+                preferences: preferences, combat: pvpCombat);
         }
         catch (Exception ex)
         {
@@ -270,6 +319,10 @@ public sealed class Plugin : IDalamudPlugin
         if (iconfixCommand)
             commands.RemoveHandler("/iconfix");
         windowManager?.Dispose();
+        pvpCombat?.Dispose();
+        pvpMonkFix?.Dispose();
+        quickPanel?.Dispose();
+        jobGauges?.Dispose();
         playerUtility?.Dispose();
         idleKeepAlive?.Dispose();
         autoPotion?.Dispose();
@@ -280,6 +333,7 @@ public sealed class Plugin : IDalamudPlugin
         targetPriority?.Dispose();
         wrathIpcStatus?.Dispose();
         movementCast?.Dispose();
+        cliffGuard?.Dispose();
         sheathedAutomation?.Dispose();
         iconFix?.Dispose();
         squadron?.Dispose();

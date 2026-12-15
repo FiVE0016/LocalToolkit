@@ -4,30 +4,36 @@ using LocalToolkit.WinMan;
 
 namespace LocalToolkit;
 
-internal static class MaintenancePanel
+internal static partial class MaintenancePanel
 {
+    private static string? gaugeSaveError;
+    private static string? panelSaveError;
+    private static string? aoeSaveError;
+
     internal static void DrawCombat(TargetPriorityModule? targetPriority, SheathedAutomationModule? sheathedAutomation,
         IncomingAutoTargetModule incomingAutoTarget, MovementCastModule? movementCast, WrathTankTargetAdapter? wrathTankTarget,
-        PlayerUtilityModule? playerUtility, DailyStartup daily)
+        PlayerUtilityModule? playerUtility, DailyStartup daily, MeleePositionalModule? positional = null,
+        JobGaugeLayerModule? gauges = null, CliffGuardModule? cliffs = null,
+        QuickPanelLayerModule? quickPanel = null, AoePositionModule? areaPosition = null)
     {
         if (!daily.Ready) ImGui.TextWrapped(daily.Status);
-        if (ImGui.CollapsingHeader("受击选敌"))
+        if (ToolboxUi.Header("受击选敌"))
         {
             var available = incomingAutoTarget.TryGetEnabled(out var enabled);
             ImGui.BeginDisabled(!available);
-            if (ImGui.Checkbox("受击时自动选中攻击者", ref enabled)) incomingAutoTarget.SetEnabled(enabled);
+            if (ToolboxUi.Toggle("受击时自动选中攻击者", ref enabled)) incomingAutoTarget.SetEnabled(enabled);
             ImGui.EndDisabled();
             ToolboxHelp.Inline(ToolboxHelp.IncomingAutoTarget);
             if (incomingAutoTarget.Status is { } error) ImGui.TextWrapped(error);
             else if (!available) ImGui.TextWrapped("进入角色后可修改游戏设置。");
         }
 
-        if (ImGui.CollapsingHeader("移动与咏唱协调"))
+        if (ToolboxUi.Header("移动与咏唱协调"))
         {
             if (movementCast != null)
             {
                 var enabled = movementCast.Enabled;
-                if (ImGui.Checkbox("移动或躲避时推迟自动读条", ref enabled)) movementCast.SetEnabled(enabled);
+                if (ToolboxUi.Toggle("移动或躲避时推迟自动读条", ref enabled)) movementCast.SetEnabled(enabled);
                 ToolboxHelp.Inline(ToolboxHelp.MovementCast);
                 ImGui.TextWrapped(movementCast.Status);
             }
@@ -38,12 +44,33 @@ internal static class MaintenancePanel
             }
         }
 
-        if (ImGui.CollapsingHeader("收刀暂停"))
+        if (ToolboxUi.Header("近战自动身位"))
+            MeleePositionalPanel.Draw(positional);
+
+        if (ToolboxUi.Header("群攻自动站位"))
+            DrawCombatOption(areaPosition?.Preferences, areaPosition?.Status, ToolboxHelp.AutoAoePosition,
+                "让 BossMod 自动调整站位以命中更多敌人", static c => c.AutoAoePosition,
+                static (c, value) => c.AutoAoePosition = value, ref aoeSaveError);
+
+        if (ToolboxUi.Header("悬崖保护"))
+            DrawCliffs(cliffs);
+
+        if (ToolboxUi.Header("职业量谱置底"))
+            DrawCombatOption(gauges?.Preferences, gauges?.Status, ToolboxHelp.JobGaugesBehindUi,
+                "将职业量谱放在其他游戏界面下方", static c => c.JobGaugesBehindUi,
+                static (c, value) => c.JobGaugesBehindUi = value, ref gaugeSaveError);
+
+        if (ToolboxUi.Header("快捷面板置顶"))
+            DrawCombatOption(quickPanel?.Preferences, quickPanel?.Status, ToolboxHelp.QuickPanelOnTop,
+                "尝试将快捷面板放在消息窗口上方", static c => c.QuickPanelOnTop,
+                static (c, value) => c.QuickPanelOnTop = value, ref panelSaveError);
+
+        if (ToolboxUi.Header("收刀暂停"))
         {
             if (sheathedAutomation != null)
             {
                 var enabled = sheathedAutomation.Enabled;
-                if (ImGui.Checkbox("收刀时暂停自动操作", ref enabled)) sheathedAutomation.SetEnabled(enabled);
+                if (ToolboxUi.Toggle("收刀时暂停自动操作", ref enabled)) sheathedAutomation.SetEnabled(enabled);
                 ToolboxHelp.Inline(ToolboxHelp.SheathedAutomation);
                 ImGui.TextWrapped(sheathedAutomation.Status);
             }
@@ -54,22 +81,22 @@ internal static class MaintenancePanel
             }
         }
 
-        if (ImGui.CollapsingHeader("手动目标优先"))
+        if (ToolboxUi.Header("手动目标优先"))
         {
             if (targetPriority != null)
             {
                 var enabled = targetPriority.Enabled;
-                if (ImGui.Checkbox("启用手动目标优先", ref enabled))
+                if (ToolboxUi.Toggle("启用手动目标优先", ref enabled))
                     targetPriority.SetEnabled(enabled);
                 ToolboxHelp.Inline(ToolboxHelp.TargetPriority);
                 var unlockOnDeath = targetPriority.UnlockOnTargetDeath;
-                if (ImGui.Checkbox("目标死亡后自动解除锁定", ref unlockOnDeath))
+                if (ToolboxUi.Toggle("目标死亡后自动解除锁定", ref unlockOnDeath))
                     targetPriority.SetUnlockOnTargetDeath(unlockOnDeath);
                 ToolboxHelp.Inline(ToolboxHelp.TargetDeathRelease);
                 if (wrathTankTarget != null)
                 {
                     var singleTarget = wrathTankTarget.ManualSingleTargetOnly;
-                    if (ImGui.Checkbox("让 WrathCombo 对锁定目标使用单体循环", ref singleTarget))
+                    if (ToolboxUi.Toggle("让 WrathCombo 对锁定目标使用单体循环", ref singleTarget))
                         wrathTankTarget.SetManualSingleTargetOnly(singleTarget);
                     ToolboxHelp.Inline(ToolboxHelp.SingleTarget);
                 }
@@ -88,12 +115,12 @@ internal static class MaintenancePanel
             }
         }
 
-        if (ImGui.CollapsingHeader("坦克仇恨与移动选敌"))
+        if (ToolboxUi.Header("坦克仇恨与移动选敌"))
         {
             if (wrathTankTarget != null)
             {
                 var enabled = wrathTankTarget.Enabled;
-                if (ImGui.Checkbox("盾姿开启时优先补仇恨", ref enabled))
+                if (ToolboxUi.Toggle("盾姿开启时优先补仇恨", ref enabled))
                     wrathTankTarget.SetEnabled(enabled);
                 ToolboxHelp.Inline(ToolboxHelp.WrathTankTarget);
                 ImGui.TextWrapped(wrathTankTarget.Status);
@@ -105,30 +132,30 @@ internal static class MaintenancePanel
             }
         }
 
-        if (playerUtility != null && ImGui.CollapsingHeader("盾姿与冲刺"))
+        if (playerUtility != null && ToolboxUi.Header("盾姿与冲刺"))
         {
             var enterDuty = playerUtility.AutoTankStance;
-            if (ImGui.Checkbox("坦克进入 PvE 副本时自动开盾姿", ref enterDuty))
+            if (ToolboxUi.Toggle("坦克进入 PvE 副本时自动开盾姿", ref enterDuty))
                 playerUtility.SetAutoTankStance(enterDuty);
             ToolboxHelp.Inline(ToolboxHelp.TankStance);
             var sprint = playerUtility.AutoSprint;
-            if (ImGui.Checkbox("PvE 冲刺可用时自动使用", ref sprint))
+            if (ToolboxUi.Toggle("PvE 冲刺可用时自动使用", ref sprint))
                 playerUtility.SetAutoSprint(sprint);
             ToolboxHelp.Inline(ToolboxHelp.Sprint);
             var sheathedOnly = playerUtility.SprintOnlyWhenSheathed;
             ImGui.BeginDisabled(!sprint);
-            if (ImGui.Checkbox("仅在收刀状态下自动冲刺", ref sheathedOnly))
+            if (ToolboxUi.Toggle("仅在收刀状态下自动冲刺", ref sheathedOnly))
                 playerUtility.SetSprintOnlyWhenSheathed(sheathedOnly);
             ImGui.EndDisabled();
             ToolboxHelp.Inline(ToolboxHelp.SheathedSprint);
         }
 
-        if (ImGui.CollapsingHeader("保留坦克无敌"))
+        if (ToolboxUi.Header("保留坦克无敌"))
         {
             if (targetPriority != null)
             {
                 var reserve = targetPriority.ReserveTankInvulnerability;
-                if (ImGui.Checkbox("把四坦无敌留给手动施放", ref reserve))
+                if (ToolboxUi.Toggle("把四坦无敌留给手动施放", ref reserve))
                     targetPriority.SetReserveTankInvulnerability(reserve);
                 ToolboxHelp.Inline(ToolboxHelp.ReserveInvulnerability);
                 ImGui.TextWrapped("只拦截下方已接入的自动循环。工具箱不会预测致死伤害或自动开无敌，请自行判断施放时机。");
@@ -145,16 +172,16 @@ internal static class MaintenancePanel
             }
         }
 
-        if (ImGui.CollapsingHeader("战斗目标"))
+        if (ToolboxUi.Header("战斗目标"))
         {
             if (wrathTankTarget != null)
             {
                 var invincible = wrathTankTarget.InvincibleEnabled;
-                if (ImGui.Checkbox("处理无敌目标", ref invincible))
+                if (ToolboxUi.Toggle("处理无敌目标", ref invincible))
                     wrathTankTarget.SetInvincible(invincible);
                 ToolboxHelp.Inline(ToolboxHelp.InvincibleTarget);
                 var approach = wrathTankTarget.ApproachEnabled;
-                if (ImGui.Checkbox("视线受阻时自动接近", ref approach))
+                if (ToolboxUi.Toggle("视线受阻时自动接近", ref approach))
                     wrathTankTarget.SetApproach(approach);
                 ToolboxHelp.Inline(ToolboxHelp.BlockedSight);
                 DrawTwoEnemyMode(wrathTankTarget);
@@ -166,6 +193,131 @@ internal static class MaintenancePanel
             }
         }
 
+    }
+
+    private static string? cliffSaveError;
+    private static uint selectedDash = 94;
+
+    private static DashDirection? DrawDashDirection(CliffGuardModule cliffs, Configuration config)
+    {
+        ImGui.SetNextItemWidth(ImGui.GetFontSize() * 15);
+        if (ImGui.BeginCombo("位移技能", cliffs.DashName(selectedDash)))
+        {
+            foreach (var action in CliffDash.DirectionalActions)
+            {
+                if (ImGui.Selectable(cliffs.DashName(action), action == selectedDash))
+                    selectedDash = action;
+            }
+            ImGui.EndCombo();
+        }
+        var current = config.DirectionFor(selectedDash);
+        DashDirection? next = null;
+        ImGui.SetNextItemWidth(ImGui.GetFontSize() * 15);
+        if (ImGui.BeginCombo("位移方向判断", CliffGuardModule.DirectionName(current)))
+        {
+            foreach (var mode in Enum.GetValues<DashDirection>())
+            {
+                if (ImGui.Selectable(CliffGuardModule.DirectionName(mode), mode == current) && mode != current)
+                    next = mode;
+            }
+            ImGui.EndCombo();
+        }
+        ToolboxHelp.Inline(ToolboxHelp.CliffDashDirections);
+        var distance = CliffDash.FacingDistance(selectedDash);
+        var original = distance > 0 ? "角色前方" : "角色后方";
+        ImGui.TextWrapped($"原方向为{original} {Math.Abs(distance)} 米。按技能分别保存，只影响落点预测。");
+        if (cliffs.IsUnavailable(selectedDash))
+            ImGui.TextWrapped("预计落点危险，已暂时禁用此技能。落点安全后自动解除限制。");
+        return next;
+    }
+
+    private static void DrawCliffs(CliffGuardModule? cliffs)
+    {
+        if (cliffs == null)
+        {
+            ImGui.TextWrapped("悬崖保护未加载，请查看卫月日志。");
+            ToolboxHelp.Inline(ToolboxHelp.CliffGuard);
+            return;
+        }
+        var config = cliffs.Preferences.Current;
+        var enabled = config.CliffGuard;
+        var outsideCombat = config.CliffGuardOutOfCombat;
+        var manual = config.CliffGuardManual;
+        var dash = config.CliffGuardDash;
+        var changed = ToolboxUi.Toggle("启用悬崖保护", ref enabled);
+        ToolboxHelp.Inline(ToolboxHelp.CliffGuard);
+        ImGui.Indent();
+        ImGui.BeginDisabled(!enabled);
+        changed |= ToolboxUi.Toggle("非战斗时也生效", ref outsideCombat);
+        ToolboxHelp.Inline(ToolboxHelp.CliffGuardOutOfCombat);
+        changed |= ToolboxUi.Toggle("同时拦截手动移动", ref manual);
+        ToolboxHelp.Inline(ToolboxHelp.CliffGuardManual);
+        changed |= ToolboxUi.Toggle("拦截危险位移技能", ref dash);
+        ToolboxHelp.Inline(ToolboxHelp.CliffGuardDash);
+        DashDirection? direction = null;
+        if (dash)
+        {
+            ImGui.Indent();
+            direction = DrawDashDirection(cliffs, config);
+            ImGui.Unindent();
+        }
+        ImGui.EndDisabled();
+        ImGui.Unindent();
+        if (changed || direction.HasValue)
+        {
+            try
+            {
+                cliffs.Preferences.Update(next =>
+                {
+                    next.CliffGuard = enabled;
+                    next.CliffGuardOutOfCombat = outsideCombat;
+                    next.CliffGuardManual = manual;
+                    next.CliffGuardDash = dash;
+                    if (direction == DashDirection.Game) next.CliffDashDirections.Remove(selectedDash);
+                    else if (direction is { } value) next.CliffDashDirections[selectedDash] = value;
+                });
+                cliffSaveError = null;
+            }
+            catch (Exception error) { cliffSaveError = $"保存失败，仍沿用原设置。{DiagnosticPrivacy.Error(error)}"; }
+        }
+        ImGui.TextWrapped("检查已适配的平台边界和神龙梦幻歼灭战下层的已碎地板。玛哈奥兹玛主场地在开战前也会检查圆环和三座平台。其他破洞、缩圈和强制击退仍需自行避让。");
+        ImGui.TextWrapped(cliffs.Status);
+        if (enabled && cliffs.FloorStatus is { } floor) ImGui.TextWrapped(floor);
+        if (enabled && dash) ImGui.TextWrapped(cliffs.DashStatus);
+        if (cliffSaveError != null) ImGui.TextWrapped(cliffSaveError);
+    }
+
+    private static void DrawCombatOption(ToolboxPreferences? preferences, string? status, HelpTopic help,
+        string label, Func<Configuration, bool> read, Action<Configuration, bool> write, ref string? saveError)
+    {
+        if (preferences == null)
+        {
+            ImGui.TextWrapped($"{help.Title}未加载，请查看卫月日志。");
+            ToolboxHelp.Inline(help);
+            return;
+        }
+
+        var enabled = read(preferences.Current);
+        if (ToolboxUi.Toggle(label, ref enabled))
+        {
+            try
+            {
+                preferences.Update(next => write(next, enabled));
+                saveError = null;
+            }
+            catch (Exception error)
+            {
+                saveError = $"{help.Title}设置保存失败，仍沿用原设置。{DiagnosticPrivacy.Error(error)}";
+            }
+        }
+        ToolboxHelp.Inline(help);
+        ImGui.PushTextWrapPos(0f);
+        try
+        {
+            if (status != null) ImGui.TextUnformatted(status);
+            if (saveError != null) ImGui.TextUnformatted(saveError);
+        }
+        finally { ImGui.PopTextWrapPos(); }
     }
 
     private static void DrawTwoEnemyMode(WrathTankTargetAdapter adapter)
@@ -194,16 +346,16 @@ internal static class MaintenancePanel
     internal static void DrawItems(AutoPotionModule? autoPotion, GlamourOutfitModule? glamourOutfits,
         CabinetAutoStore? cabinetAutoStore)
     {
-        if (ImGui.CollapsingHeader("自动喝药"))
+        if (ToolboxUi.Header("自动喝药"))
         {
             if (autoPotion is { Available: true })
             {
                 var enabled = autoPotion.Enabled;
-                if (ImGui.Checkbox("缺血时自动使用恢复药", ref enabled))
+                if (ToolboxUi.Toggle("缺血时自动使用恢复药", ref enabled))
                     autoPotion.SetEnabled(enabled);
                 ToolboxHelp.Inline(MaintenanceHelpTopics.Potions);
                 var dutyOnly = autoPotion.DutyOnly;
-                if (ImGui.Checkbox("仅限副本内自动喝药", ref dutyOnly))
+                if (ToolboxUi.Toggle("仅限副本内自动喝药", ref dutyOnly))
                     autoPotion.SetDutyOnly(dutyOnly);
                 ToolboxHelp.Inline(MaintenanceHelpTopics.PotionDutyOnly);
                 ImGui.TextWrapped($"缺少的 HP 达到单瓶预计回复量的 {AutoPotionPlanner.MinimumUsefulPercent}% 才考虑这瓶药。优先选能回满且溢出最少的药，否则选回复量最大的药。脱战后也可能使用。");
@@ -214,12 +366,12 @@ internal static class MaintenancePanel
             }
         }
 
-        if (ImGui.CollapsingHeader("投影柜"))
+        if (ToolboxUi.Header("投影柜"))
         {
             if (glamourOutfits is { } outfits)
             {
                 var enabled = outfits.Enabled;
-                if (ImGui.Checkbox("打开投影柜时自动整理", ref enabled))
+                if (ToolboxUi.Toggle("打开投影柜时自动整理", ref enabled))
                     outfits.SetEnabled(enabled);
                 ToolboxHelp.Inline(MaintenanceHelpTopics.Dresser);
                 ImGui.TextWrapped("先尝试把可收藏的散件和套装部件取回背包。要收藏这些装备，还需另开收藏柜。");
@@ -232,17 +384,17 @@ internal static class MaintenancePanel
             }
         }
 
-        if (ImGui.CollapsingHeader("收藏柜"))
+        if (ToolboxUi.Header("收藏柜"))
         {
             if (cabinetAutoStore is { } cabinet)
             {
                 var enabled = cabinet.Enabled;
-                if (ImGui.Checkbox("打开收藏柜时自动收藏", ref enabled))
+                if (ToolboxUi.Toggle("打开收藏柜时自动收藏", ref enabled))
                     cabinet.SetEnabled(enabled);
                 ToolboxHelp.Inline(MaintenanceHelpTopics.Cabinet);
                 var includeModified = cabinet.IncludeModified;
                 ImGui.BeginDisabled(!enabled);
-                if (ImGui.Checkbox("也收藏会清除装备附加状态的物品", ref includeModified))
+                if (ToolboxUi.Toggle("也收藏会清除装备附加状态的物品", ref includeModified))
                     cabinet.SetIncludeModified(includeModified);
                 ImGui.EndDisabled();
                 ToolboxHelp.Inline(MaintenanceHelpTopics.CabinetModified);
@@ -260,12 +412,12 @@ internal static class MaintenancePanel
     internal static void DrawMaintenance(RetryModule? retry, IconFixModule? icons, SquadronHide? squadron,
         InstallerIconRepair installerIcons, IdleKeepAlive? idle, SessionShortcuts? session, DailyStartup daily)
     {
-        if (ImGui.CollapsingHeader("Daily Routines 兼容", daily.Maintenance
+        if (ToolboxUi.Header("Daily Routines 兼容", daily.Maintenance
                 ? ImGuiTreeNodeFlags.DefaultOpen : ImGuiTreeNodeFlags.None))
         {
             ImGui.TextWrapped(daily.Status);
             var maintenance = daily.Maintenance;
-            if (ImGui.Checkbox("安装与更新模式", ref maintenance)) daily.SetMaintenance(maintenance);
+            if (ToolboxUi.Toggle("安装与更新模式", ref maintenance)) daily.SetMaintenance(maintenance);
             ToolboxHelp.Inline(MaintenanceHelpTopics.DailyCompatibility);
             if (daily.Maintenance && daily.Ready)
                 ImGui.TextWrapped("请完整退出并重启游戏。当前进程已经允许联动，单独重载工具箱无法清除影响。");
@@ -276,17 +428,17 @@ internal static class MaintenancePanel
             if (daily.SaveError != null) ImGui.TextWrapped(daily.SaveError);
         }
 
-        if (ImGui.CollapsingHeader("启动与退出"))
+        if (ToolboxUi.Header("启动与退出"))
         {
             if (session != null)
             {
                 var skipIntro = session.SkipIntro;
-                if (ImGui.Checkbox("启动时尝试跳过开屏并点击「开始」", ref skipIntro))
+                if (ToolboxUi.Toggle("启动时尝试跳过开屏并点击「开始」", ref skipIntro))
                     session.SetSkipIntro(skipIntro);
                 ToolboxHelp.Inline(MaintenanceHelpTopics.Session);
                 ImGui.TextWrapped("仅在游戏启动时操作一次，保留选角和登录提示。按住 Shift 可临时跳过自动操作。");
                 var skipCountdown = session.SkipCountdown;
-                if (ImGui.Checkbox("确认退出游戏后尝试跳过倒计时", ref skipCountdown))
+                if (ToolboxUi.Toggle("确认退出游戏后尝试跳过倒计时", ref skipCountdown))
                     session.SetSkipCountdown(skipCountdown);
                 ToolboxHelp.Inline(MaintenanceHelpTopics.ExitCountdown);
                 ImGui.TextWrapped("保留退出确认。返回标题画面、战斗中、副本内和排队时沿用原流程。");
@@ -296,21 +448,21 @@ internal static class MaintenancePanel
                 ImGui.TextWrapped("启动与退出功能未加载，请查看卫月日志。");
         }
 
-        if (idle != null && ImGui.CollapsingHeader("防挂机登出"))
+        if (idle != null && ToolboxUi.Header("防挂机登出"))
         {
             var enabled = idle.Enabled;
-            if (ImGui.Checkbox("闲置时向游戏窗口短按左 Ctrl", ref enabled))
+            if (ToolboxUi.Toggle("闲置时向游戏窗口短按左 Ctrl", ref enabled))
                 idle.SetEnabled(enabled);
             ToolboxHelp.Inline(MaintenanceHelpTopics.Idle);
             ImGui.TextWrapped("尝试减少闲置登出。模拟按键可能影响同时按下的快捷键。");
         }
 
-        if (ImGui.CollapsingHeader("插件图标"))
+        if (ToolboxUi.Header("插件图标"))
         {
             if (icons != null)
             {
                 var automatic = icons.AutoEnabled;
-                if (ImGui.Checkbox("自动补齐缺失图标", ref automatic))
+                if (ToolboxUi.Toggle("自动补齐缺失图标", ref automatic))
                     icons.ConfigureAutomatic(automatic);
                 ToolboxHelp.Inline(MaintenanceHelpTopics.IconsAuto);
                 if (ImGui.Button("补齐缺失图标"))
@@ -326,12 +478,12 @@ internal static class MaintenancePanel
             ImGui.TextWrapped(installerIcons.Status);
         }
 
-        if (ImGui.CollapsingHeader("插件仓库"))
+        if (ToolboxUi.Header("插件仓库"))
         {
             if (retry != null)
             {
                 var automatic = retry.AutoRetryEnabled;
-                if (ImGui.Checkbox("自动重试失败的仓库", ref automatic))
+                if (ToolboxUi.Toggle("自动重试失败的仓库", ref automatic))
                     retry.ConfigureAutomaticRetry(automatic);
                 ToolboxHelp.Inline(MaintenanceHelpTopics.RepoAuto);
                 if (ImGui.Button("立即检查并重试"))
@@ -345,12 +497,12 @@ internal static class MaintenancePanel
             }
         }
 
-        if (ImGui.CollapsingHeader("分队号令栏"))
+        if (ToolboxUi.Header("分队号令栏"))
         {
             if (squadron != null)
             {
                 var hide = squadron.Enabled;
-                if (ImGui.Checkbox("自动隐藏分队号令栏", ref hide))
+                if (ToolboxUi.Toggle("自动隐藏分队号令栏", ref hide))
                     squadron.SetEnabled(hide);
                 ToolboxHelp.Inline(MaintenanceHelpTopics.Squadron);
                 ImGui.TextWrapped(squadron.SaveError ?? squadron.Status);

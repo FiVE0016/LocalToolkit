@@ -59,6 +59,8 @@ internal sealed class BossRotationTargetAdapter : IDisposable
     }
 
     internal bool Ready => bound != null;
+    internal MeleePositionalModule? Positionals { get; set; }
+    internal AoePositionModule? AreaPosition { get; set; }
     internal bool TankInvulnerabilityReady => reserveTankInvulnerability != null && bound?.Invulnerability != null;
 
     internal string? Refresh()
@@ -235,7 +237,8 @@ internal sealed class BossRotationTargetAdapter : IDisposable
     {
         var type = instance.GetType();
         var original = UpdateCalls.GetValue(type, CreateUpdateCall);
-        if (dutyRecorder || Volatile.Read(ref activeAdapter)?.bound?.Update.DeclaringType != type)
+        var owner = Volatile.Read(ref activeAdapter);
+        if (dutyRecorder || owner?.bound is not { } binding || binding.Update.DeclaringType != type)
         {
             original(instance, delay, moving, dutyRecorder);
             return;
@@ -244,7 +247,13 @@ internal sealed class BossRotationTargetAdapter : IDisposable
         try
         {
             if (BeginRotation(instance, out state))
+            {
+                if (owner.Positionals is { Enabled: true } module)
+                    module.Apply(instance, binding);
+                if (owner.AreaPosition is { Enabled: true } area)
+                    area.Apply(instance, binding);
                 original(instance, delay, moving, dutyRecorder);
+            }
         }
         finally { EndRotation(state); }
     }
@@ -493,7 +502,7 @@ internal sealed class BossRotationTargetAdapter : IDisposable
     private sealed record RotationScope(BossRotationTargetAdapter Owner, Bindings Binding, RotationScope? Previous,
         object Actors, object Hints, object Queue, object? OriginalTarget, object? Substitute);
 
-    private sealed record PotentialTargetBindings(FieldInfo List, FieldInfo Actor, PropertyInfo Priority)
+    internal sealed record PotentialTargetBindings(FieldInfo List, FieldInfo Actor, PropertyInfo Priority)
     {
         internal static PotentialTargetBindings? Create(Type hints)
         {
@@ -503,7 +512,7 @@ internal sealed class BossRotationTargetAdapter : IDisposable
         }
     }
 
-    private sealed record InvulnerabilityBindings(MethodInfo FindBest, FieldInfo Entries, PropertyInfo Action,
+    internal sealed record InvulnerabilityBindings(MethodInfo FindBest, FieldInfo Entries, PropertyInfo Action,
         PropertyInfo Target)
     {
         internal static InvulnerabilityBindings? Create(Type queue, Type entry, Type action, Type actor, Type world,
@@ -520,7 +529,7 @@ internal sealed class BossRotationTargetAdapter : IDisposable
         }
     }
 
-    private sealed record Bindings(Assembly Assembly, MethodInfo Update, MethodInfo Push, MethodInfo Execute,
+    internal sealed record Bindings(Assembly Assembly, MethodInfo Update, MethodInfo Push, MethodInfo Execute,
         MethodInfo Find, MethodInfo Resolve, FieldInfo Hints, FieldInfo HintQueue, FieldInfo ForcedTarget,
         FieldInfo Actors, FieldInfo InstanceId, FieldInfo InCombat, FieldInfo TargetId, FieldInfo Targetable,
         FieldInfo IsDead, FieldInfo IsDestroyed, FieldInfo IsAlly, PropertyInfo World, PropertyInfo Player,

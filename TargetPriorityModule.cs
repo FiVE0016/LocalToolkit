@@ -134,6 +134,9 @@ internal sealed class TargetPriorityModule : IDisposable
     internal bool UnlockOnTargetDeath => preferences.Current.UnlockOnTargetDeath;
     internal bool ReserveTankInvulnerability => preferences.Current.ReserveTankInvulnerability;
     internal bool TankInvulnerabilityBossReady => bossRotation.TankInvulnerabilityReady;
+    internal MeleePositionalModule? Positionals { set => bossRotation.Positionals = value; }
+    internal AoePositionModule? AreaPosition { set => bossRotation.AreaPosition = value; }
+    internal bool TracksManualTargets => Capturing() && input?.Ready == true;
     internal string Status => status;
     internal bool HasBorrowedTarget() => state.Borrowed is { } borrowed && IsBorrowerActive(borrowed.Owner);
     internal ulong ManualCombatLock() => enabled && !disposed && !HasBorrowedTarget() ? state.Locked : 0;
@@ -199,7 +202,11 @@ internal sealed class TargetPriorityModule : IDisposable
         SetLock(current.GameObjectId);
     });
 
-    internal void ReleaseCurrent() => OnFramework(() => ClearLock(clearGameTarget: true));
+    internal void ReleaseCurrent() => OnFramework(() =>
+    {
+        bossRotation.Positionals?.ManualClear(state.Visible);
+        ClearLock(clearGameTarget: true);
+    });
 
     private bool RoutingReady => guardReady || (bossTarget.Ready && bossRotation.Ready);
 
@@ -242,6 +249,7 @@ internal sealed class TargetPriorityModule : IDisposable
     {
         if (id == 0)
         {
+            bossRotation.Positionals?.ManualClear(state.Visible);
             if (state.Locked != 0 || state.Borrowed != null)
                 ClearLock(clearGameTarget: false);
         }
@@ -251,6 +259,7 @@ internal sealed class TargetPriorityModule : IDisposable
 
     private void SetLock(ulong id)
     {
+        bossRotation.Positionals?.ManualSelect(id);
         if (id == 0 || (!RoutingReady && state.Locked == 0) || (state.Locked == id && state.Borrowed == null))
             return;
         state.Select(id);
@@ -289,7 +298,8 @@ internal sealed class TargetPriorityModule : IDisposable
 
             if (!enabled)
             {
-                if (gameReady && (ReserveTankInvulnerability || castCoordinationEnabled() || combatAssistanceEnabled?.Invoke() == true))
+                if (gameReady && (ReserveTankInvulnerability || castCoordinationEnabled() || combatAssistanceEnabled?.Invoke() == true ||
+                    bossRotation.Positionals?.Enabled == true || bossRotation.AreaPosition?.Enabled == true))
                     bossRotation.Refresh();
                 RefreshWrathAction(manualRoute: false);
                 status = "手动目标优先已关闭。";

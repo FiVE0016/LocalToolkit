@@ -14,6 +14,7 @@ internal sealed partial class WindowManagerModule
     private readonly IPluginLog log;
     private readonly IFramework framework;
     private readonly ICondition condition;
+    private readonly DutyGuideTitle dutyGuide;
     private readonly WindowConfigurationStore configStore;
     private readonly Configuration config;
     private readonly DockManager? manager;
@@ -22,6 +23,7 @@ internal sealed partial class WindowManagerModule
     private readonly InstallerIconRepair installerIcons;
     private readonly Action<InstallerIconRepair>? drawMaintenance;
     private readonly Action? drawCombat;
+    private readonly Action? drawPvp;
     private readonly Action? drawItems;
     private readonly Action? drawTranslations;
     private bool open = true;
@@ -35,16 +37,22 @@ internal sealed partial class WindowManagerModule
 
     public WindowManagerModule(IDalamudPluginInterface pluginInterface, ICommandManager commandManager,
         IPluginLog pluginLog, IFramework pluginFramework, IClientState pluginClientState, ICondition condition, IGameInteropProvider interop,
+        DutyGuideTitle dutyGuide,
         Action<InstallerIconRepair>? drawMaintenance = null, Action? drawCombat = null, Action? drawItems = null,
-        Action? drawTranslations = null)
+        Action? drawTranslations = null, Action? drawPvp = null, ToolboxPreferences? preferences = null,
+        PvpCombatModule? combat = null)
     {
         pi = pluginInterface;
         commands = commandManager;
         log = pluginLog;
         framework = pluginFramework;
         this.condition = condition;
+        this.dutyGuide = dutyGuide;
         this.drawMaintenance = drawMaintenance;
         this.drawCombat = drawCombat;
+        this.drawPvp = drawPvp;
+        this.preferences = preferences;
+        this.combat = combat;
         this.drawItems = drawItems;
         this.drawTranslations = drawTranslations;
         configStore = new WindowConfigurationStore(Path.Combine(pi.GetPluginConfigDirectory(), "window-manager.json"), log);
@@ -59,7 +67,7 @@ internal sealed partial class WindowManagerModule
         // 启动闸门：只有「插件加载时游戏还没登录」（正常启动游戏）才启用「等齐再一起显示」。
         // 游戏中用插件管理器重新启用插件时不启用，保持原来的即时显示，避免无故空白几秒。
         manager?.SetStartupHold(pluginClientState is null || !pluginClientState.IsLoggedIn);
-        commands.AddHandler("/windowfix", new CommandInfo(OnCommand) { HelpMessage = "打开自用工具箱。hideall、showall、toggleall 控制全部卫月窗口。restore 还原组合尺寸，reset 解除全部组合。diagnose 记录缩放诊断，icons 重读开发插件图标。" });
+        commands.AddHandler("/windowfix", new CommandInfo(OnCommand) { HelpMessage = "打开自用工具箱。quick 切换 PvP 战斗小窗。hideall、showall、toggleall 控制全部卫月窗口。restore 还原组合尺寸，reset 解除全部组合。diagnose 记录缩放诊断，icons 重读开发插件图标。" });
         pi.UiBuilder.Draw += Draw;
         pi.UiBuilder.OpenMainUi += Show;
         pi.UiBuilder.OpenConfigUi += Show;
@@ -87,6 +95,16 @@ internal sealed partial class WindowManagerModule
     private void OnCommand(string command, string arguments)
     {
         var argument = arguments.Trim().ToLowerInvariant();
+        if (argument == "quick" && combat != null)
+        {
+            combat.QuickOpen = !combat.QuickOpen;
+            if (combat.QuickOpen)
+            {
+                commands.ProcessCommand("/xlui show");
+                manager?.RevealWindow(QuickTitle);
+            }
+            return;
+        }
         if (TryGetVisibilityCommand(argument, out var visibilityCommand))
         {
             if (!commands.ProcessCommand(visibilityCommand))
@@ -138,80 +156,15 @@ internal sealed partial class WindowManagerModule
         if (disposed || framework.IsFrameworkUnloading) return;
         try { manager?.Initialize(); }
         catch (Exception ex) { error = DiagnosticPrivacy.Error(ex); log.Error("窗口管理初始化失败，{Error}", error); manager?.Dispose(); }
-        if (!open) return;
-        var focus = focusRequested;
-        focusRequested = false;
-        if (!BeginSettingsWindow(ref open, focus)) { ImGui.End(); return; }
+        if (!open && combat?.QuickOpen != true) return;
+        using var theme = new ToolboxUi.Theme();
         try
         {
-            var windowError = error ?? manager?.Error;
-            var windowManagerReady = windowError == null && manager?.Ready == true;
-            if (windowError != null)
-            {
-                ImGui.TextWrapped(windowError);
-                ImGui.TextWrapped("窗口管理未就绪。下方其他页面仍可查看，请结合卫月日志检查各项状态。");
-            }
-            else if (!windowManagerReady)
-            {
-                ImGui.TextUnformatted("等待窗口引擎准备……");
-            }
-            if (windowManagerReady)
-            {
-                if (commandNotice != null) ImGui.TextWrapped(commandNotice);
-                ImGui.TextWrapped("输入 /windowfix 重新打开工具箱。已加入组合时，如未显示，请点「自用工具箱」标签。");
-                if (ImGui.Button("隐藏全部卫月窗口")) commands.ProcessCommand("/xlui hide");
-                ToolboxHelp.Inline(WindowHelpTopics.ToggleAll);
-                if ((ImGui.GetIO().ConfigFlags & ImGuiConfigFlags.DockingEnable) == 0)
-                    ImGui.TextWrapped("卫月原生停靠已关闭。仍可在「窗口与组合」中托管符合条件的窗口。");
-                if ((ImGui.GetIO().ConfigFlags & ImGuiConfigFlags.ViewportsEnable) == 0)
-                    ImGui.TextWrapped("跨屏窗口当前未生效。请确认卫月已允许窗口移出游戏，且游戏使用窗口化或无边框模式。");
-            }
-            if (ImGui.BeginTabBar("WindowFixTabs"))
-            {
-                if (ImGui.BeginTabItem("窗口与组合"))
-                {
-                    if (windowManagerReady) { DrawGroups(); DrawCandidates(); }
-                    ImGui.EndTabItem();
-                }
-                if (ImGui.BeginTabItem("行为设置"))
-                {
-                    if (windowManagerReady) DrawBehaviorColumn();
-                    ImGui.EndTabItem();
-                }
-                if (ImGui.BeginTabItem("选项卡顺序"))
-                {
-                    if (windowManagerReady) DrawOrderColumn();
-                    ImGui.EndTabItem();
-                }
-                if (drawCombat != null && ImGui.BeginTabItem("战斗"))
-                {
-                    drawCombat();
-                    ImGui.EndTabItem();
-                }
-                if (drawItems != null && ImGui.BeginTabItem("道具与收纳"))
-                {
-                    drawItems();
-                    ImGui.EndTabItem();
-                }
-                if (drawTranslations != null && ImGui.BeginTabItem("插件汉化"))
-                {
-                    try { drawTranslations(); }
-                    finally { ImGui.EndTabItem(); }
-                }
-                if (ImGui.BeginTabItem("维护"))
-                {
-                    DrawAdvancedColumn(windowManagerReady);
-                    ImGui.EndTabItem();
-                }
-                if (ImGui.BeginTabItem("使用说明"))
-                {
-                    ToolboxHelp.DrawManual();
-                    ImGui.EndTabItem();
-                }
-                ImGui.EndTabBar();
-            }
+            ToolboxUi.Favorite = DrawFavorite;
+            if (open) DrawSettings();
+            if (combat?.QuickOpen == true) DrawQuick(combat);
         }
-        finally { ImGui.End(); }
+        finally { ToolboxUi.Favorite = null; ToolboxUi.Jump = null; }
     }
 
     private void DrawGroups()
@@ -251,6 +204,9 @@ internal sealed partial class WindowManagerModule
                 ImGui.SameLine();
                 if (ImGui.SmallButton("还原尺寸")) manager!.SetWindowMode(group, GroupWindowMode.Normal);
                 ToolboxHelp.Inline(WindowHelpTopics.GroupControls);
+                if (ToolboxUi.Jump?.Topic is { } topic && (topic == WindowHelpTopics.Favorites ||
+                    topic == WindowHelpTopics.MemberOwner || topic == WindowHelpTopics.RemoveMember))
+                    ImGui.SetNextItemOpen(true, ImGuiCond.Always);
                 if (ImGui.TreeNode("组合中的窗口"))
                 {
                     try { DrawMembers(group); }
@@ -316,7 +272,8 @@ internal sealed partial class WindowManagerModule
                     if (ImGui.IsItemHovered())
                     {
                         ImGui.BeginTooltip();
-                        ImGui.TextUnformatted(member.NativeName);
+                        ImGui.TextUnformatted(DutyGuideTitle.Matches(member.NativeName)
+                            ? MemberTitle(member) + DutyGuideTitle.WindowId : member.NativeName);
                         ImGui.EndTooltip();
                     }
                     ImGui.TableNextColumn();
@@ -364,13 +321,16 @@ internal sealed partial class WindowManagerModule
         var candidates = manager!.Candidates().Where(x => x.Title.Contains(filter, StringComparison.CurrentCultureIgnoreCase)).ToList();
         ImGui.TextUnformatted($"可托管窗口：{candidates.Count}");
         ToolboxHelp.Inline(WindowHelpTopics.AddToGroup);
-        ImGui.BeginChild("AvailableWindows", new Vector2(0, 0), true);
+        ImGui.BeginChild("AvailableWindows", new Vector2(0, Math.Max(ImGui.GetFrameHeightWithSpacing() * 5,
+            ImGui.GetContentRegionAvail().Y)), true);
         try
         {
             foreach (var candidate in candidates)
             {
                 ImGui.PushID((int)candidate.Id);
-                ImGui.TextUnformatted(candidate.Title);
+                ImGui.PushTextWrapPos(0);
+                try { ImGui.TextUnformatted(candidate.Title); }
+                finally { ImGui.PopTextWrapPos(); }
                 if (candidate.Tabs > 1) { ImGui.SameLine(); ImGui.TextDisabled($"同组 {candidate.Tabs} 个选项卡"); }
                 if (ImGui.SmallButton("托管此窗口／选项卡组")) manager.Import(candidate.Id);
                 if (config.Groups.Count > 0)
@@ -396,35 +356,35 @@ internal sealed partial class WindowManagerModule
     {
         var changed = false;
         var shift = config.ShiftToDock;
-        if (ImGui.Checkbox("按住 Shift 才触发停靠", ref shift)) { config.ShiftToDock = shift; changed = true; }
+        if (ToolboxUi.Toggle("按住 Shift 才触发停靠", ref shift)) { config.ShiftToDock = shift; changed = true; }
         ToolboxHelp.Inline(WindowHelpTopics.ShiftDock);
         var optimize = config.MultiMonitorPerformance;
-        if (ImGui.Checkbox("多屏性能优化模式", ref optimize)) { config.MultiMonitorPerformance = optimize; changed = true; }
+        if (ToolboxUi.Toggle("多屏性能优化模式", ref optimize)) { config.MultiMonitorPerformance = optimize; changed = true; }
         ToolboxHelp.Inline(WindowHelpTopics.MultiMonitorPerformance);
         if (optimize)
             ImGui.TextWrapped("游戏内的普通窗口优先合并，拖出游戏后可独立显示。关闭优化后恢复原来的独立窗口偏好。");
         else
         {
             var separate = config.SeparateViewports;
-            if (ImGui.Checkbox("强制普通窗口独立显示", ref separate)) { config.SeparateViewports = separate; changed = true; }
+            if (ToolboxUi.Toggle("强制普通窗口独立显示", ref separate)) { config.SeparateViewports = separate; changed = true; }
             ToolboxHelp.Inline(WindowHelpTopics.SeparateViewports);
         }
         if (manager is { } dockManager) DrawPerformanceStats(dockManager);
         ImGui.Separator();
         var edges = config.ResizeFromEdges;
-        if (ImGui.Checkbox("允许从窗口四边调整大小", ref edges)) { config.ResizeFromEdges = edges; changed = true; }
+        if (ToolboxUi.Toggle("允许从窗口四边调整大小", ref edges)) { config.ResizeFromEdges = edges; changed = true; }
         ToolboxHelp.Inline(WindowHelpTopics.ResizeEdges);
         var refresh = config.RefreshMonitors;
-        if (ImGui.Checkbox("自动同步显示器排列与工作区", ref refresh)) { config.RefreshMonitors = refresh; changed = true; }
+        if (ToolboxUi.Toggle("自动同步显示器排列与工作区", ref refresh)) { config.RefreshMonitors = refresh; changed = true; }
         ToolboxHelp.Inline(WindowHelpTopics.MonitorSync);
         var absorb = config.AbsorbMemberResize;
-        if (ImGui.Checkbox("拖动成员窗口右下角时同步调整组合大小", ref absorb)) { config.AbsorbMemberResize = absorb; changed = true; }
+        if (ToolboxUi.Toggle("拖动成员窗口右下角时同步调整组合大小", ref absorb)) { config.AbsorbMemberResize = absorb; changed = true; }
         ToolboxHelp.Inline(WindowHelpTopics.ResizeGroup);
         var confirmClose = config.ConfirmGroupClose;
-        if (ImGui.Checkbox("关闭组合前确认", ref confirmClose)) { config.ConfirmGroupClose = confirmClose; changed = true; }
+        if (ToolboxUi.Toggle("关闭组合前确认", ref confirmClose)) { config.ConfirmGroupClose = confirmClose; changed = true; }
         ToolboxHelp.Inline(WindowHelpTopics.ConfirmGroupClose);
         var hideToCorner = config.HideToCorner;
-        if (ImGui.Checkbox("最大化或全屏时隐藏到屏幕角落", ref hideToCorner))
+        if (ToolboxUi.Toggle("最大化或全屏时隐藏到屏幕角落", ref hideToCorner))
         {
             config.HideToCorner = hideToCorner;
             changed = true;
@@ -454,7 +414,7 @@ internal sealed partial class WindowManagerModule
             ImGui.TextWrapped("点组合顶部的「隐藏」收起整个组合。点角落图标即可回到原来的显示模式。");
         }
         var snap = config.SnapOnRelease;
-        if (ImGui.Checkbox("组合拖动结束后贴近屏幕边缘", ref snap)) { config.SnapOnRelease = snap; changed = true; }
+        if (ToolboxUi.Toggle("组合拖动结束后贴近屏幕边缘", ref snap)) { config.SnapOnRelease = snap; changed = true; }
         ToolboxHelp.Inline(WindowHelpTopics.SnapEdges);
         if (snap)
         {
@@ -478,14 +438,14 @@ internal sealed partial class WindowManagerModule
     {
         drawMaintenance?.Invoke(installerIcons);
 
-        if (!windowManagerReady || manager is not { } dockManager || !ImGui.CollapsingHeader("窗口诊断")) return;
+        if (!windowManagerReady || manager is not { } dockManager || !ToolboxUi.Header("窗口诊断")) return;
         DrawPerformanceStats(dockManager);
         var changed = false;
         var guard = config.GuardResizeFeedback;
-        if (ImGui.Checkbox("防止拖动缩放时旧平台尺寸回写", ref guard)) { config.GuardResizeFeedback = guard; changed = true; }
+        if (ToolboxUi.Toggle("防止拖动缩放时旧平台尺寸回写", ref guard)) { config.GuardResizeFeedback = guard; changed = true; }
         ToolboxHelp.Inline(WindowHelpTopics.ResizeFeedback);
         var frameStats = config.LogFrameStats;
-        if (ImGui.Checkbox("记录窗口管理帧统计", ref frameStats)) { config.LogFrameStats = frameStats; changed = true; }
+        if (ToolboxUi.Toggle("记录窗口管理帧统计", ref frameStats)) { config.LogFrameStats = frameStats; changed = true; }
         ToolboxHelp.Inline(WindowHelpTopics.FrameStats);
         if (changed) Save();
 
@@ -498,11 +458,7 @@ internal sealed partial class WindowManagerModule
         ImGui.TextWrapped(dockManager.ResizeTraceStatus);
     }
 
-    private static string MemberTitle(ManagedMember member)
-    {
-        var title = member.NativeName.Split("###", 2, StringSplitOptions.None)[0].Trim();
-        return title.Length > 0 ? title : member.NativeName;
-    }
+    private string MemberTitle(ManagedMember member) => manager?.MemberTitle(member) ?? DockManager.DefaultTitle(member);
 
     /// <summary>把记录下来的插件 InternalName 显示成人能看懂的插件名。</summary>
     private string OwnerLabel(string internalName)
@@ -580,7 +536,7 @@ internal sealed partial class WindowManagerModule
                     var mouse = ImGui.GetIO().MousePos;
                     if (!orderDrag.Active)
                     {
-                        if (ImGui.IsMouseClicked(ImGuiMouseButton.Left))
+                        if (ImGui.IsWindowHovered() && ImGui.IsMouseClicked(ImGuiMouseButton.Left))
                         {
                             var hit = ListDragController.HitTest(mouse.X, mouse.Y, rowRects);
                             if (hit >= 0) orderDrag.Begin(hit);

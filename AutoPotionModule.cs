@@ -65,7 +65,7 @@ internal sealed unsafe class AutoPotionModule : IDisposable
         if (now < nextPoll)
             return;
         nextPoll = now + 200;
-        if (!Available || !client.IsLoggedIn ||
+        if (!Available || !client.IsLoggedIn || client.IsPvP ||
             (DutyOnly && !condition[ConditionFlag.BoundByDuty] &&
                 !condition[ConditionFlag.BoundByDuty56] && !condition[ConditionFlag.BoundByDuty95]) ||
             condition[ConditionFlag.BetweenAreas] || condition[ConditionFlag.BetweenAreas51] ||

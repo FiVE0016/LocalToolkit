@@ -49,6 +49,7 @@ public sealed unsafe class MonitorModule : IDisposable
     private long nextMoveSample;
     internal Action<uint, ulong>? TankDamage { get; init; }
     internal Func<bool>? ObserveTankDamage { get; init; }
+    internal PvpCombatModule? PvpObserver { get; init; }
 
     private delegate void ReceiveActionEffectDelegate(
         uint casterEntityId,
@@ -180,6 +181,24 @@ public sealed unsafe class MonitorModule : IDisposable
         ActionEffectHandler.Header* header, ActionEffectHandler.TargetEffects* effects, GameObjectId* targetEntityIds)
     {
         hook!.Original(casterEntityId, casterPtr, targetPos, header, effects, targetEntityIds);
+        // Share the existing receiver. Never retain pointers, query game objects
+        // or invoke a skill here. Party and action checks run on the framework.
+        try { PvpObserver?.ObserveResult(casterEntityId, header, effects); }
+        catch (Exception ex) { log.Debug("[PvP] 无法读取技能回执。{Error}", DiagnosticPrivacy.Error(ex)); }
+        if (PvpObserver is { WatchingFocus: true } pvp && header != null && effects != null &&
+            targetEntityIds != null && header->ActionType == ActionTypeAction && header->NumTargets == 1)
+        {
+            try
+            {
+                foreach (var effect in effects[0].Effects)
+                {
+                    if (effect.Type is not (3 or 5 or 6) || effect.Value == 0) continue;
+                    pvp.QueueFocusHit(casterEntityId, targetEntityIds[0].ObjectId, header->ActionId);
+                    break;
+                }
+            }
+            catch (Exception ex) { log.Debug("[PvP] 无法读取本次伤害。{Error}", DiagnosticPrivacy.Error(ex)); }
+        }
         if (ObserveTankDamage?.Invoke() == true)
         {
             try { RecordTankDamage(header, effects, targetEntityIds, casterEntityId); }

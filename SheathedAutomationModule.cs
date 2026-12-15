@@ -71,6 +71,17 @@ internal sealed unsafe class SheathedAutomationModule : IDisposable
         catch (Exception error) { Warn(error); return false; }
     }
 
+    internal bool CanPosition(bool allowDuty, out bool duty)
+    {
+        duty = false;
+        if (disposed || !framework.IsInFrameworkUpdateThread ||
+            !adapters.TryReadDutyActivity(out duty, out var navigating) || navigating || (duty && !allowDuty) ||
+            Running(questRunning) || Running(lifestreamBusy) || Running(pathfinding) ||
+            Running(navPathfinding) || Running(followingPath)) return false;
+        return !Enabled || duty || objects.LocalPlayer is { Address: not 0 } player &&
+            (((Character*)player.Address)->IsWeaponDrawn || hasManualAttackTarget?.Invoke() == true);
+    }
+
     internal bool CanApproachCombat()
     {
         if (disposed || !framework.IsInFrameworkUpdateThread)
@@ -111,7 +122,8 @@ internal sealed unsafe class SheathedAutomationModule : IDisposable
         if (disposed || !daily.Ready) return;
         try
         {
-            var problem = Enabled || preferences.Current.ApproachBlockedTarget ? adapters.Refresh() : null;
+            var problem = Enabled || preferences.Current.ApproachBlockedTarget || preferences.Current.MeleePositionals
+                ? adapters.Refresh() : null;
             var state = ReadState();
             var text = state switch
             {

@@ -138,7 +138,9 @@ internal sealed partial class WrathTankTargetAdapter
             !code.UsesLocal(originalInstructions[combo + 2], OpCodes.Stloc_S, action))
             throw UnexpectedTankTargetInstructions(original);
 
-        if (!isArea)
+        if (isArea)
+            AddAreaObservers(code, originalInstructions, generator, combo);
+        else
         {
             // ActionReady itself can return early when a manual hard target is occluded.
             var beforeReady = originalInstructions[combo + 3];

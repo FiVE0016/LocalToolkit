@@ -38,7 +38,12 @@ internal sealed partial class WindowManagerModule
     {
         if (disposed || framework.IsFrameworkUnloading) return;
         var loggingOut = condition[ConditionFlag.LoggingOut];
-        if (manager != null) manager.LoggingOut = loggingOut;
+        if (manager != null)
+        {
+            manager.LoggingOut = loggingOut;
+            manager.DutyName = dutyGuide.Read(loggingOut || condition[ConditionFlag.BetweenAreas] ||
+                condition[ConditionFlag.BetweenAreas51]);
+        }
         if (!loggingOut) UpdateWindowRestore(DateTime.UtcNow);
     }
 

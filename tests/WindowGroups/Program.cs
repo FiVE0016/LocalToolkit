@@ -22,6 +22,192 @@ internal static unsafe partial class Program
     static IList Groups => (IList)Read(config, "Groups")!;
     static IList Members(object group) => (IList)Read(group, "Members")!;
     static uint Id(string name) => ImGuiP.FindWindowByName(name).ID;
+    static void TestCombatOptionDefaults()
+    {
+        var type = kit.GetType("LocalToolkit.Configuration", true)!;
+        var optional = new[] { "MeleePositionals", "MeleePositionalIncludeCleared", "JobGaugesBehindUi", "QuickPanelOnTop",
+            "AutoAoePosition", "CliffGuard", "CliffGuardOutOfCombat", "CliffGuardManual", "CliffGuardDash" };
+        var fresh = Activator.CreateInstance(type)!;
+        Check(Read(fresh, "Version") is 18, "fresh configuration remains v18 with PvP action settings");
+        var old = JsonConvert.DeserializeObject("""{"Version":17,"ManualTargetPriority":true}""", type)!;
+        var upgraded = JsonConvert.DeserializeObject("""{"Version":18,"MeleePositionals":true,"CliffGuard":true,"CliffGuardManual":true,"CliffGuardDash":true}""", type)!;
+        Check(new[] { fresh, old, upgraded }.All(c => Read(c, "CliffDashDirections") is IDictionary { Count: 0 }),
+            "new and existing configurations start without dash direction overrides");
+        TestDashDirectionSettings(type);
+        TestPvpTargetingSettings(type, fresh, old, upgraded);
+        Check(new[] { fresh, old, upgraded }.All(c => Read(c, "WrathPvpMonkFix") is false),
+            "Wrath PvP Monk fix defaults off for new, v17 and existing v18 configurations");
+        foreach (var monk in new[] { false, true })
+        foreach (var tank in new[] { false, true })
+        {
+            var copy = type.GetMethod("Copy", B)!.Invoke(upgraded, null)!;
+            Write(copy, "WrathTankMovementTargeting", tank);
+            Write(copy, "WrathPvpMonkFix", monk);
+            var loaded = JsonConvert.DeserializeObject(JsonConvert.SerializeObject(copy), type)!;
+            Check(Equals(Read(loaded, "WrathPvpMonkFix"), monk) && Equals(Read(loaded, "WrathTankMovementTargeting"), tank) &&
+                Read(loaded, "MeleePositionals") is true && Read(loaded, "AutoAoePosition") is false &&
+                Read(loaded, "Version") is 18 && Read(upgraded, "WrathPvpMonkFix") is false,
+                $"Wrath PvP Monk fix={monk} and tank targeting={tank} persist independently in v18");
+        }
+        Check(Read(upgraded, "MeleePositionalSolo") is true && Read(upgraded, "MeleePositionals") is true &&
+            Read(upgraded, "CliffGuard") is true && Read(upgraded, "CliffGuardManual") is true &&
+            Read(upgraded, "CliffGuardDash") is true && Read(upgraded, "CliffGuardOutOfCombat") is false,
+            "retain existing protections and keep out-of-combat option opt-in");
+        {
+            Check(Read(upgraded, "MeleePositionalIncludeCleared") is false, "manual cancellation remains respected on upgrade");
+            var copy = type.GetMethod("Copy", B)!.Invoke(upgraded, null)!;
+            Write(copy, "MeleePositionalIncludeCleared", true);
+            var restored = JsonConvert.DeserializeObject(JsonConvert.SerializeObject(copy), type)!;
+            Check(Read(restored, "MeleePositionalIncludeCleared") is true && Read(restored, "MeleePositionalSolo") is true &&
+                Read(upgraded, "MeleePositionalIncludeCleared") is false, "include manually cleared target option saves independently");
+        }
+        Write(upgraded, "MeleePositionalSolo", false);
+        Write(upgraded, "AutoAoePosition", true);
+        var areaConfig = JsonConvert.DeserializeObject(JsonConvert.SerializeObject(upgraded), type)!;
+        Check(Read(areaConfig, "AutoAoePosition") is true && Read(areaConfig, "MeleePositionals") is true &&
+            Read(areaConfig, "QuickPanelOnTop") is false, "auto AoE positioning persists independently");
+        Check(Read(JsonConvert.DeserializeObject(JsonConvert.SerializeObject(upgraded), type)!, "MeleePositionalSolo") is false,
+            "solo positioning can be disabled independently");
+        Check(optional.All(name => Read(fresh, name) is false && Read(old, name) is false),
+            "new combat and UI options stay off for fresh and pre-upgrade settings");
+        var priorUi = JsonConvert.DeserializeObject("""{"Version":18,"JobGaugesBehindUi":true}""", type)!;
+        Check(Read(priorUi, "JobGaugesBehindUi") is true && Read(priorUi, "QuickPanelOnTop") is false,
+            "existing gauge setting does not enable quick panel on upgrade");
+        foreach (var gaugesBehind in new[] { false, true })
+        foreach (var panelOnTop in new[] { false, true })
+        {
+            var copy = type.GetMethod("Copy", B)!.Invoke(priorUi, null)!;
+            Write(copy, "JobGaugesBehindUi", gaugesBehind);
+            Write(copy, "QuickPanelOnTop", panelOnTop);
+            var loaded = JsonConvert.DeserializeObject(JsonConvert.SerializeObject(copy), type)!;
+            Check(Equals(Read(loaded, "JobGaugesBehindUi"), gaugesBehind) && Equals(Read(loaded, "QuickPanelOnTop"), panelOnTop) &&
+                Read(priorUi, "JobGaugesBehindUi") is true && Read(priorUi, "QuickPanelOnTop") is false,
+                $"gauges behind={gaugesBehind} and quick panel on top={panelOnTop} persist independently");
+        }
+        foreach (var manual in new[] { false, true })
+        foreach (var dash in new[] { false, true })
+        foreach (var outside in new[] { false, true })
+        {
+            var copy = type.GetMethod("Copy", B)!.Invoke(old, null)!;
+            Write(copy, "CliffGuard", true);
+            Write(copy, "CliffGuardOutOfCombat", outside);
+            Write(copy, "CliffGuardManual", manual);
+            Write(copy, "CliffGuardDash", dash);
+            var loaded = JsonConvert.DeserializeObject(JsonConvert.SerializeObject(copy), type)!;
+            Check(Read(loaded, "CliffGuard") is true && Equals(Read(loaded, "CliffGuardManual"), manual) &&
+                Equals(Read(loaded, "CliffGuardDash"), dash) && Read(loaded, "ManualTargetPriority") is true &&
+                Equals(Read(loaded, "CliffGuardOutOfCombat"), outside) && Read(old, "CliffGuard") is false,
+                $"manual={manual}, dash={dash}, outside={outside} settings persist independently");
+        }
+    }
+
+    static void TestPvpTargetingSettings(Type type, params object[] defaults)
+    {
+        Check(defaults.All(c => Read(c, "PvpTargeting") is false && Read(c, "PvpPreferSelected") is false &&
+            Read(c, "PvpFocusFire") is false && Read(c, "PvpPractice") is false),
+            "PvP targeting, target preference, focus fire and practice default off on new and old settings");
+
+        // A stale session toggle must never enable the rotation on the next load.
+        var source = JsonConvert.DeserializeObject("""
+            {"Version":18,"WrathPvpMonkFix":true,"ManualTargetPriority":true,"RotationEnabled":true,"PvpRotation":true}
+            """, type)!;
+        TestPvpActionSettings(type, source, defaults);
+        foreach (var targeting in new[] { false, true })
+        foreach (var prefer in new[] { false, true })
+        foreach (var focus in new[] { false, true })
+        foreach (var practice in new[] { false, true })
+        {
+            var copy = type.GetMethod("Copy", B)!.Invoke(source, null)!;
+            Write(copy, "PvpTargeting", targeting);
+            Write(copy, "PvpPreferSelected", prefer);
+            Write(copy, "PvpFocusFire", focus);
+            Write(copy, "PvpPractice", practice);
+            var json = JsonConvert.SerializeObject(copy);
+            var saved = Newtonsoft.Json.Linq.JObject.Parse(json);
+            var loaded = JsonConvert.DeserializeObject(json, type)!;
+            Check(Equals(Read(loaded, "PvpTargeting"), targeting) && Equals(Read(loaded, "PvpPreferSelected"), prefer) &&
+                Equals(Read(loaded, "PvpFocusFire"), focus) && Equals(Read(loaded, "PvpPractice"), practice) &&
+                Read(loaded, "PvpBurstGuard") is false && Read(loaded, "ManualTargetPriority") is true &&
+                Read(loaded, "WrathPvpMonkFix") is true && Read(loaded, "Version") is 18,
+                $"PvP targeting={targeting}, prefer selected={prefer}, focus={focus}, practice={practice} persist independently");
+            Check(saved["RotationEnabled"] == null && saved["PvpRotation"] == null && saved["PvpAutoRotation"] == null,
+                $"PvP rotation remains session-only with targeting={targeting}, prefer selected={prefer}, focus={focus}, practice={practice}");
+        }
+    }
+
+    static void TestPvpActionSettings(Type type, object source, object[] defaults)
+    {
+        var options = new (string Name, object Initial, object Changed)[]
+        {
+            ("PvpWhileSheathed", false, true),
+            ("PvpAllSkills", true, false),
+            ("PvpMachinistAllAttacks", false, true),
+            ("PvpMachinistStableIcon", true, false),
+            ("PvpSummonerLimit", true, false),
+            ("PvpSummonerComet", true, false),
+            ("PvpPaladinLimit", true, false),
+            ("PvpWarriorLimit", true, false),
+            ("PvpWarriorFrontlinePull", true, false),
+            ("PvpAutoRecuperate", true, false),
+            ("PvpHealThreshold", 65, 72),
+            ("PvpAutoPurify", true, false),
+            ("PvpAutoGuard", false, true),
+            ("PvpGuardThreshold", 25, 18),
+            ("PvpBurstGuard", false, true),
+            ("PvpAutoAbilities", true, false),
+            ("PvpAutoRole", true, false),
+        };
+        foreach (var (name, initial, changed) in options)
+        {
+            Check(defaults.All(c => Equals(Read(c, name), initial)),
+                $"{name} defaults to {initial} for fresh, v17 and existing v18 settings");
+            var copy = type.GetMethod("Copy", B)!.Invoke(source, null)!;
+            Write(copy, name, changed);
+            var json = JsonConvert.SerializeObject(copy);
+            var loaded = JsonConvert.DeserializeObject(json, type)!;
+            Check(options.All(o => Equals(Read(loaded, o.Name), o.Name == name ? changed : o.Initial)) &&
+                Equals(Read(source, name), initial) && Read(loaded, "Version") is 18 &&
+                Read(loaded, "WrathPvpMonkFix") is true && Read(loaded, "ManualTargetPriority") is true &&
+                Read(loaded, "PvpTargeting") is false && Read(loaded, "PvpPreferSelected") is false &&
+                Read(loaded, "PvpFocusFire") is false && Read(loaded, "PvpPractice") is false,
+                $"{name} persists independently without modifying other v18 settings");
+            var saved = Newtonsoft.Json.Linq.JObject.Parse(json);
+            Check(saved["RotationEnabled"] == null && saved["PvpRotation"] == null && saved["PvpAutoRotation"] == null,
+                $"saving {name} never persists the session rotation toggle");
+        }
+    }
+
+    static void TestDashDirectionSettings(Type type)
+    {
+        var direction = kit.GetType("LocalToolkit.DashDirection", true)!;
+        object Mode(string name) => Enum.Parse(direction, name);
+        static IDictionary Directions(object settings) => (IDictionary)Read(settings, "CliffDashDirections")!;
+
+        var source = JsonConvert.DeserializeObject("""
+            {"Version":18,"CliffGuard":true,"CliffGuardDash":true,"CliffDashDirections":{"94":3,"24402":2,"16010":4}}
+            """, type)!;
+        var original = Directions(source);
+        Check(Equals(original[94u], Mode("CameraForward")) && Equals(original[24402u], Mode("CharacterBackward")) &&
+            Equals(original[16010u], Mode("CameraBackward")), "load distinct numeric direction settings by action ID");
+
+        var copy = type.GetMethod("Copy", B)!.Invoke(source, null)!;
+        var edited = Directions(copy);
+        Check(!ReferenceEquals(original, edited) && edited.Count == 3 && Equals(edited[94u], original[94u]) &&
+            Equals(edited[24402u], original[24402u]) && Equals(edited[16010u], original[16010u]),
+            "copy dash directions into a separate dictionary");
+        edited[94u] = Mode("CharacterForward");
+        edited.Remove(24402u);
+        Check(original.Count == 3 && Equals(original[94u], Mode("CameraForward")) &&
+            Equals(original[24402u], Mode("CharacterBackward")) && Equals(edited[16010u], Mode("CameraBackward")),
+            "changing or resetting one skill leaves the original settings and other skills intact");
+
+        var loaded = JsonConvert.DeserializeObject(JsonConvert.SerializeObject(copy), type)!;
+        var restored = Directions(loaded);
+        Check(restored.Count == 2 && Equals(restored[94u], Mode("CharacterForward")) && !restored.Contains(24402u) &&
+            Equals(restored[16010u], Mode("CameraBackward")) && Read(loaded, "CliffGuard") is true &&
+            Read(loaded, "CliffGuardDash") is true, "saved directions and per-skill resets survive reload");
+    }
+
     static void Check(bool yes, string label)
     {
         if (!yes) throw new Exception("FAIL " + label);
@@ -319,6 +505,60 @@ internal static unsafe partial class Program
             "exit preserves mixed states and favorites without overwriting the backup");
     }
 
+    static void TestDutyGuideTitle()
+    {
+        const string key = "###AutoShowDutyGuide-GuideWindow";
+        const string old = "欧米茄时空狭缝 阿尔法幻境4";
+        const string current = "神龙梦幻歼灭战";
+        const string fallback = "副本提示";
+        var choose = T("DutyGuideTitle").GetMethod("Select", BindingFlags.Static | BindingFlags.NonPublic)!;
+        string Pick(uint zone, uint rowZone, string? name) => (string)choose.Invoke(null, [zone, rowZone, name])!;
+        Check(Pick(730, 801, old) == fallback && Pick(0, 0, old) == fallback, "reject previous duty and loading territory");
+        Check(Pick(730, 730, null) == fallback && Pick(730, 730, " ") == fallback &&
+            Pick(730, 730, "x###wrong") == fallback, "missing or unsafe duty names cannot replace stable ID");
+        var member = Activator.CreateInstance(T("ManagedMember"))!;
+        Write(member, "NativeName", old + key);
+        Check((string)Run("MemberTitle", member)! == fallback, "do not show imported duty during transition");
+        var show = true;
+        void DrawGuide()
+        {
+            ImGui.NewFrame();
+            DrawMember(old + key, ref show, new(25, 35));
+            ImGui.EndFrame();
+        }
+        DrawGuide();
+        DrawGuide();
+        var windowId = Id(old + key);
+        Write(mgr, "DutyName", Pick(730, 730, current));
+        var candidate = ((IEnumerable)Run("Candidates")!).Cast<object>().Single(c => (uint)Read(c, "Id")! == windowId);
+        Check((string)Read(candidate, "Title")! == current, "available windows use current duty despite cached native name");
+        Run("Import", windowId, null);
+        DrawGuide();
+        DrawGuide();
+        var group = Groups[0]!;
+        var guide = Members(group)[0]!;
+        var selected = Read(group, "SelectedMemberId");
+        var count = saves;
+        foreach (var (zone, name) in new[] { (730u, current), (556u, "禁忌城邦玛哈"), (679u, "神龙歼灭战"), (801u, old) })
+        {
+            Write(mgr, "DutyName", Pick(zone, zone, name));
+            DrawGuide();
+            Check((string)Run("MemberTitle", guide)! == name && Id(name + key) == windowId &&
+                (uint)Read(guide, "WindowId")! == windowId && Equals(Read(group, "SelectedMemberId"), selected),
+                $"duty {zone} changes display label, never window identity or selection");
+        }
+        Check(saves == count && (string)Read(guide, "NativeName")! == old + key, "no layout rewrite on duty name change");
+        Write(mgr, "DutyName", current);
+        Write(member, "NativeName", old + key + "Settings");
+        Check((string)Run("MemberTitle", member)! == old, "similarly named settings window remains unchanged");
+        Write(mgr, "DutyName", fallback);
+        DrawGuide();
+        Check((string)Run("MemberTitle", guide)! == fallback, "leaving a duty clears its label");
+        Run("RestoreAll");
+        DrawGuide();
+        Frame(3);
+    }
+
     static void Test()
     {
         Run("SetStartupHold", true);
@@ -326,6 +566,7 @@ internal static unsafe partial class Program
         Run("Initialize");
         Frame(3);
         Check(!(bool)Read(config, "ConfirmGroupClose")! && !(bool)Read(config, "HideToCorner")!, "both new settings are opt-in");
+        TestDutyGuideTitle();
         TestFavoriteMembers();
         TestSavedLayout();
         var g = MakeAB();
@@ -411,7 +652,10 @@ internal static unsafe partial class Program
             }
             TestFrameStats();
             TestRestoreSchedule(dal);
+            TestCombatOptionDefaults();
             TestToolboxHelp();
+            TestLayout();
+            TestPvpUi();
             TestDiagnosticPrivacy();
             CreateManager();
             Test();

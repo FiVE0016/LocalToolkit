@@ -1,0 +1,31 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../PvpTargetPolicy.cs" Link="PvpTargetPolicy.cs" />
+    <Compile Include="../../PvpAbilityPolicy.cs" Link="PvpAbilityPolicy.cs" />
+    <Compile Include="../../PvpTactics.cs" Link="PvpTactics.cs" />
+    <Compile Include="../../PvpMachinistPolicy.cs" Link="PvpMachinistPolicy.cs" />
+    <Compile Include="../../PvpSummonerPolicy.cs" Link="PvpSummonerPolicy.cs" />
+    <Compile Include="../../PvpPaladinPolicy.cs" Link="PvpPaladinPolicy.cs" />
+    <Compile Include="../../PvpWarriorPolicy.cs" Link="PvpWarriorPolicy.cs" />
+    <Compile Include="../../PvpFullRotation.cs" Link="PvpFullRotation.cs" />
+    <Compile Include="../../PvpHealerSupport.cs" Link="PvpHealerSupport.cs" />
+    <Compile Include="../../PvpAllLimits.cs" Link="PvpAllLimits.cs" />
+    <Compile Include="../../PvpWarriorTiming.cs" Link="PvpWarriorTiming.cs" />
+    <Compile Include="../../PvpWarriorMovement.cs" Link="PvpWarriorMovement.cs" />
+    <Compile Include="../../PvpIconFilter.cs" Link="PvpIconFilter.cs" />
+    <Compile Include="../../PvpFinisherPolicy.cs" Link="PvpFinisherPolicy.cs" />
+    <Compile Include="../../PvpScatterPolicy.cs" Link="PvpScatterPolicy.cs" />
+    <Compile Include="../../PvpTurretPolicy.cs" Link="PvpTurretPolicy.cs" />
+    <Compile Include="../../PvpMatchStats.cs" Link="PvpMatchStats.cs" />
+    <Compile Include="../../PvpRestWindow.cs" Link="PvpRestWindow.cs" />
+    <Compile Include="../../PvpMatchDiagnostics.cs" Link="PvpMatchDiagnostics.cs" />
+    <Compile Include="../../PvpRecommendation.cs" Link="PvpRecommendation.cs" />
+    <Compile Include="../../PvpMitigation.cs" Link="PvpMitigation.cs" />
+  </ItemGroup>
+</Project>

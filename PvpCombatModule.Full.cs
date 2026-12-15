@@ -1,0 +1,240 @@
+using System.Numerics;
+using Dalamud.Game.ClientState.Objects.SubKinds;
+using Dalamud.Game.ClientState.Objects.Types;
+using FFXIVClientStructs.FFXIV.Client.Game;
+using FFXIVClientStructs.FFXIV.Client.Game.UI;
+using FFXIVClientStructs.FFXIV.Common.Component.BGCollision;
+using GameObject = FFXIVClientStructs.FFXIV.Client.Game.Object.GameObject;
+using Skill = Lumina.Excel.Sheets.Action;
+using Full = LocalToolkit.PvpFullRotation;
+using War = LocalToolkit.PvpWarriorPolicy;
+using Mch = LocalToolkit.PvpMachinistPolicy;
+using Smn = LocalToolkit.PvpSummonerPolicy;
+
+namespace LocalToolkit;
+
+internal sealed unsafe partial class PvpCombatModule
+{
+    private bool AllSkills => RotationEnabled && Full.Enabled(RotationEnabled, Preferences.Current.PvpAllSkills,
+        client.IsPvPExcludingDen, client.TerritoryType, completed);
+    private uint fullJob;
+    private long nextMove, nextSupport, fullReadyAt, lastBasicInput, lastReserve;
+    private Vector3 returnPoint;
+    private long returnUntil;
+    private uint returnAction;
+    private readonly Dictionary<uint, long> retryFull = new();
+
+    private void ResetFullRotation()
+    {
+        retryFull.Clear();
+        fullJob = returnAction = 0;
+        nextMove = nextSupport = fullReadyAt = lastBasicInput = lastReserve = returnUntil = 0;
+    }
+
+    private bool InPvpSight(IBattleChara target)
+    {
+        if (!AllSkills) return resolver?.InSight(target) == true;
+        if (objects.LocalPlayer is not { Address: not 0 } player || target.Address == 0) return false;
+        var basic = PvpTargetPolicy.BasicAttack(player.ClassJob.RowId);
+        if (basic == 0) return false;
+        var native = ActionManager.GetActionInRangeOrLoS(basic, (GameObject*)player.Address, (GameObject*)target.Address);
+        if (native is 0 or 562) return native == 0;
+        // A ranged skill may be available outside a melee opener's reach.
+        // Ground placement still requires an actual floor and clear ray.
+        return BGCollisionModule.MemberFunctionPointers.RaycastMaterialFilter == null ||
+            GroundLineClear(player.Position, target.Position);
+    }
+
+    private static float Edge(IBattleChara a, IBattleChara b) =>
+        Math.Max(0, Vector3.Distance(a.Position, b.Position) - a.HitboxRadius - b.HitboxRadius);
+    private static int Health(IBattleChara a) => a.CurrentHp == 0 || a.MaxHp == 0 ? 0 :
+        (int)Math.Clamp(a.CurrentHp * 100UL / a.MaxHp, 1UL, 100UL);
+
+    private readonly record struct Field(IPlayerCharacter Player, ulong Visible, long Now, bool Combat,
+        uint Job, uint ZoneUse, uint Role, float Gcd, int Hp, IPlayerCharacter? Nearest, float Distance,
+        int Enemies, int Hurt, bool FullGauge);
+
+    private Field ScanField(ActionManager* manager, IPlayerCharacter player, ulong visible, long now, bool combat)
+    {
+        var job = player.ClassJob.RowId;
+        var basic = PvpTargetPolicy.BasicAttack(job);
+        var use = data.GetExcelSheet<Lumina.Excel.Sheets.TerritoryType>()
+            .GetRowOrDefault(client.TerritoryType)?.TerritoryIntendedUse.RowId ?? 0;
+        var role = use is 18 or 39 && Preferences.Current.PvpAutoRole
+            ? manager->GetAdjustedActionId(PvpAbilityPolicy.RoleSlot) : 0;
+        var count = 0;
+        float closest = float.PositiveInfinity;
+        IPlayerCharacter? nearest = null;
+        foreach (var obj in objects.CharacterManagerObjects)
+        {
+            if (obj is not IPlayerCharacter { IsDead: false, IsTargetable: true, CurrentHp: > 0, Address: not 0 } enemy ||
+                enemy.GameObjectId is 0 or 0xE0000000 || enemy.GameObjectId == player.GameObjectId) continue;
+            var edge = Edge(player, enemy);
+            if (!(edge <= 50) || !ActionManager.CanUseActionOnTarget(basic, (GameObject*)enemy.Address)) continue;
+            if (edge <= 15) ++count;
+            if (edge < closest && InPvpSight(enemy)) (nearest, closest) = (enemy, edge);
+        }
+        var gauge = LimitBreakController.Addresses.Instance.Value == 0 ? null : LimitBreakController.Instance();
+        return new(player, visible, now, combat, job, use, role, GcdRemaining(manager), Health(player),
+            nearest, closest, count, HurtParty(player, 25), gauge != null && gauge->BarUnits > 0 &&
+            gauge->CurrentUnits == gauge->BarUnits);
+    }
+
+    // Independent of the virtual button and of which Wrath presets are enabled.
+    // Try actual actions on this job only. One use consumes the entire tick.
+    private void FullRotation(ActionManager* manager, IPlayerCharacter player, ulong visible, long now, bool combat)
+    {
+        var job = player.ClassJob.RowId;
+        if (Full.Buttons(job).IsEmpty || PvpTargetPolicy.BasicAttack(job) == 0)
+        {
+            state = "等待切换到有对战技能的职业。";
+            return;
+        }
+        if (fullJob != job)
+        {
+            ResetFullRotation();
+            fullJob = job;
+        }
+        var f = ScanField(manager, player, visible, now, combat);
+        if (f.Distance <= 25) fullReadyAt = now;
+        Span<uint> storage = stackalloc uint[64];
+        var self = storage[..CopyStatuses(player, storage)];
+        if (PvpAbilityPolicy.Incapacitated(self)) { state = "受控中，等待恢复行动。"; return; }
+        var cfg = Preferences.Current;
+        if (combat && job == Smn.Job && TrySummonerGround(manager, player, visible, now)) return;
+        if (combat && f.FullGauge && job == War.Job &&
+            TryWarriorLimit(manager, player, visible, now, out var scream) && SendFull(manager, f, scream)) return;
+        if (job == Mch.Job && cfg.PvpMachinistAllAttacks && f.FullGauge &&
+            TryMachinistLimit(manager, player, visible, now, out var spite) && SendFull(manager, f, spite)) return;
+        if (waitingForTurn) return;
+        if (combat && TryLimits(manager, f, self)) return;
+        if (TrySupport(manager, f, self)) return;
+        if (f.Nearest != null)
+        {
+            if (job == Mch.Job && cfg.PvpMachinistAllAttacks && combat &&
+                (TryDetonate(manager, player, now) || TryUnplannedTurret(manager, player, visible, now))) return;
+            if (TryRole(manager, f, self)) return;
+            if (TryJobButtons(manager, f, self)) return;
+            if (waitingForTurn)
+            {
+                diagnostics.Wait(RotationCheck.Turn);
+                state = "正在转向并复查范围。";
+                return;
+            }
+        }
+        var attackRange = data.GetExcelSheet<Skill>().GetRow(PvpTargetPolicy.BasicAttack(job)).Range;
+        var close = f.Distance <= attackRange;
+        if (!close && (combat && TrySpeedStar(manager, player, false, now) || TrySprint(manager, player, now))) return;
+        diagnostics.Wait(close ? f.Gcd > 0 ? RotationCheck.Gcd : RotationCheck.Skill :
+            f.Nearest == null ? f.Enemies > 0 ? RotationCheck.Obstructed : RotationCheck.NoEnemy : RotationCheck.Distant);
+        state = close ? f.Gcd > 0 ? "全职业循环中，等待公共冷却或可用能力技。" : "全职业循环中，复查技能和目标状态。" :
+            f.Nearest == null ? "等待射程及视线内的敌人。" : $"最近敌人约 {f.Distance:F1} 米，等待可用远程技能或位移。";
+    }
+
+    private bool SendFull(ActionManager* manager, Field f, Plan plan)
+    {
+        if (f.Now < retryFull.GetValueOrDefault(plan.Action) ||
+            plan.Action == rejectedAction && f.Now < retryRejected ||
+            !ReadyToSubmit(manager, plan) || !CanSendFull(manager, f)) return false;
+        retryFull[plan.Action] = f.Now + 450;
+        if (plan.Enemy != 0)
+        {
+            fullReadyAt = f.Now;
+            diagnostics.Recommend(f.Now, plan.Action, plan.Enemy);
+        }
+        blockedAction = blockedCode = 0;
+        SubmitPlan(manager, plan, f.Visible, f.Now);
+        return true;
+    }
+
+    private bool CanSendFull(ActionManager* manager, Field f) => AllSkills && InPvp() &&
+        !f.Player.IsDead && f.Player.CurrentHp > 0 && !f.Player.IsCasting && f.Player.ClassJob.RowId == f.Job &&
+        !hasSoftTarget() && visibleTarget() == f.Visible && f.Now >= holdUntil &&
+        manager->AnimationLock <= 0 && !manager->ActionQueued && manager->AreaTargetingActionId == 0;
+
+    private bool CanTry(ActionManager* manager, Field f, Skill row)
+    {
+        if (!row.IsPvP || row.RowId is 0 or >= PvpTargetPolicy.SingleTarget ||
+            row.ActionCategory.RowId is not (2 or 3 or 4 or 15) ||
+            (row.IsRoleAction ? row.RowId != f.Role || !MatchesRole(row.ClassJobCategory.Value, f.Job) :
+                row.ClassJob.RowId != f.Job) ||
+            f.Now < retryFull.GetValueOrDefault(row.RowId) ||
+            (row.RowId == rejectedAction && f.Now < retryRejected) ||
+            (row.AffectsPosition || Full.Retreat(row.RowId)) && f.Now < nextMove ||
+            (row.CooldownGroup == 58 || row.AdditionalCooldownGroup == 58) && f.Gcd > 0 ||
+            PvpAllLimits.IsLimit(row.RowId) && !f.FullGauge) return false;
+        if (row.Cast100ms <= 0 || row.RowId is Mch.Basic or 29391 || SummonerStationary()) return true;
+        return ActionManager.MemberFunctionPointers.GetAdjustedCastTime != null &&
+            ActionManager.GetAdjustedCastTime(ActionType.Action, row.RowId, applyProcs: true) == 0;
+    }
+
+    private bool TryRole(ActionManager* manager, Field f, ReadOnlySpan<uint> self)
+    {
+        if (f.Role == 0 || f.Role == PvpAbilityPolicy.RoleSlot || f.Role is 43250 or 43255 or 43256) return false;
+        if (f.Role == PvpAbilityPolicy.SpeedStar)
+            return f.Combat && TrySpeedStar(manager, f.Player, true, f.Now);
+        if (f.Role == Smn.Comet && (f.Job == Smn.Job || f.Distance <= 12 || !f.Combat ||
+            summonerStand.ElapsedMs < 1000 || f.Hp < 65 || burst.Threatened)) return false;
+        if (f.Distance > 25 && f.Role is not (43251 or Smn.Comet)) return false;
+        return TryOffensiveButton(manager, f, self, f.Role);
+    }
+
+    private bool TryJobButtons(ActionManager* manager, Field f, ReadOnlySpan<uint> self)
+    {
+        var cfg = Preferences.Current;
+        var basic = PvpTargetPolicy.BasicAttack(f.Job);
+        var chain = Full.Step(f.Job, manager->Combo.Action, manager->Combo.Timer);
+        if (f.Job == War.Job) chain = WarriorAttack(manager, f.Player);
+        if (f.Job == PvpPaladinPolicy.Job)
+            chain = PvpPaladinPolicy.Step(manager->Combo.Action, manager->Combo.Timer, self);
+        var buttons = Full.Buttons(f.Job);
+        Span<uint> actions = stackalloc uint[16];
+        var n = 0;
+        foreach (var button in buttons)
+        {
+            var id = manager->GetAdjustedActionId(button);
+            if (id >= PvpTargetPolicy.SingleTarget)
+            {
+                ++diagnostics.VirtualReturns;
+                continue;
+            }
+            if (id == 0 || Full.Placeholder(id) ||
+                id == Mch.Turret || id == Mch.Detonate || PvpAllLimits.IsLimit(id)) continue;
+            if (f.Job == Mch.Job && !cfg.PvpMachinistAllAttacks && button != Mch.Basic) continue;
+            if (PvpHealerSupport.Actions(f.Job).Contains(id) &&
+                id is not (29484 or 29660 or 29261 or 39184 or 29234)) continue;
+            actions[n++] = id;
+        }
+        if (chain != 0)
+        {
+            var step = manager->GetAdjustedActionId(chain);
+            if (step is > 0 and < PvpTargetPolicy.SingleTarget) actions[n++] = step;
+            else if (step >= PvpTargetPolicy.SingleTarget) ++diagnostics.VirtualReturns;
+        }
+        var sheet = data.GetExcelSheet<Skill>();
+        // Spend transformed actions before their short-lived status disappears.
+        // Alternate a GCD pass and a weave pass. A rejected candidate never
+        // prevents a different ready button or an in-range basic attack.
+        for (var phase = 0; phase < 4; ++phase)
+        {
+            foreach (var id in actions[..n])
+            {
+                if (sheet.GetRowOrDefault(id) is not { } row || !CanTry(manager, f, row)) continue;
+                var weaponskill = row.CooldownGroup == 58 || row.AdditionalCooldownGroup == 58;
+                var regular = id == basic || Full.Chain(f.Job).Contains(id) || id == 29653;
+                var urgent = !regular && !row.IsPlayerAction;
+                var stage = urgent ? 0 : regular ? 3 : weaponskill ? 1 : 2;
+                if (stage != phase || !weaponskill && !cfg.PvpAutoAbilities ||
+                    f.Gcd > 0 && !PvpAbilityPolicy.Weave(f.Gcd) && !urgent && !row.AffectsPosition) continue;
+                if (id == Mch.Scatter)
+                {
+                    if (TryScatter(manager, f.Player, f.Visible, f.Now, self.Contains(2018u), out var plan) &&
+                        SendFull(manager, f, plan)) return true;
+                }
+                else if (TryOffensiveButton(manager, f, self, id)) return true;
+                if (waitingForTurn) return true;
+            }
+        }
+        return false;
+    }
+}

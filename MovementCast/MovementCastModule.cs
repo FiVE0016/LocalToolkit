@@ -9,6 +9,7 @@ internal sealed class MovementCastModule : IDisposable
     private readonly ToolboxPreferences preferences;
     private readonly IFramework framework;
     private readonly IPluginLog log;
+    private readonly PvpCombatModule? pvp;
     private readonly Func<CastCoordinator> createCoordinator;
     private readonly object sync = new();
     private CastCoordinator? coordinator;
@@ -18,18 +19,21 @@ internal sealed class MovementCastModule : IDisposable
 
     internal MovementCastModule(IDalamudPluginInterface pi, ToolboxPreferences preferences, IGameInteropProvider interop,
         IFramework framework, IClientState client, ICondition condition, IObjectTable objects, ICommandManager commands,
-        IChatGui chat, IPluginLog log, ITargetManager targets, IDataManager data)
+        IChatGui chat, IPluginLog log, ITargetManager targets, IDataManager data, CliffGuardModule? cliffGuard = null,
+        PvpCombatModule? pvp = null)
     {
         this.pi = pi;
         this.preferences = preferences;
         this.framework = framework;
         this.log = log;
+        this.pvp = pvp;
         createCoordinator = () => new(pi, interop, framework, client, condition, objects, commands, chat, log, targets, data,
-            () => Enabled, SetEnabled);
+            () => Enabled, SetEnabled, cliffGuard, pvp);
         framework.Update += Update;
     }
 
     internal bool Enabled => preferences.Current.CoordinateMovementAndCast;
+    internal bool SkillGuardReady => coordinator != null && !disposed;
 
     internal string Status => problem ?? (!Enabled ? "移动与咏唱协调已关闭。" :
         coordinator?.Status ?? "等待自动读条保护就绪。");
@@ -69,7 +73,8 @@ internal sealed class MovementCastModule : IDisposable
         nextCheck = now + 2_000;
         var config = preferences.Current;
         var standalone = pi.InstalledPlugins.Any(plugin => plugin.InternalName == "MovementCastCoordinator" && plugin.IsLoaded);
-        var needed = config.CoordinateMovementAndCast || config.ManualTargetPriority || config.PauseAutomationWhenSheathed;
+        var needed = config.CoordinateMovementAndCast || config.ManualTargetPriority || config.PauseAutomationWhenSheathed ||
+            (config.CliffGuard && config.CliffGuardDash) || config.PvpTargeting || pvp?.RotationEnabled == true;
         if (!needed || standalone)
         {
             Stop();

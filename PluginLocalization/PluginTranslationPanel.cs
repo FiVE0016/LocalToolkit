@@ -22,9 +22,9 @@ internal sealed partial class PluginTranslationManager
         ImGui.TextWrapped("开关只控制工具箱提供的中文。WrathCombo 的界面汉化和资源补译共用一个开关，跟随卫月的简体中文设置。");
         DrawGroup("界面汉化", Kind.Interface);
         DrawGroup("简中补译", Kind.Supplement);
-        if (ImGui.CollapsingHeader("原生中文"))
+        if (ToolboxUi.Header("原生中文"))
             ImGui.TextWrapped(string.Join("  ·  ", entries.Where(e => e.Category == Kind.Native).Select(e => e.Name)));
-        if (ImGui.CollapsingHeader("预留接口"))
+        if (ToolboxUi.Header("预留接口"))
         {
             ImGui.TextWrapped("以下插件仅预留接入位置，工具箱不会改动它们的文字。");
             ImGui.TextWrapped(string.Join("  ·  ", entries.Where(e => e.Category == Kind.Reserved).Select(e => e.Name)));
@@ -33,7 +33,10 @@ internal sealed partial class PluginTranslationManager
 
     private void DrawGroup(string title, Kind category)
     {
-        if (!ImGui.CollapsingHeader(title, ImGuiTreeNodeFlags.DefaultOpen)) return;
+        if (ToolboxUi.Jump is { Page: ToolPage.Languages } target && entries.Any(e => e.Category == category &&
+                MaintenanceHelpTopics.TranslationOptions.GetValueOrDefault(e.Id) == target.Topic))
+            ImGui.SetNextItemOpen(true, ImGuiCond.Always);
+        if (!ToolboxUi.Header(title, ImGuiTreeNodeFlags.DefaultOpen)) return;
         if (!ImGui.BeginTable("##" + title, 2, ImGuiTableFlags.RowBg | ImGuiTableFlags.SizingStretchProp)) return;
         try
         {
@@ -45,7 +48,7 @@ internal sealed partial class PluginTranslationManager
                 ImGui.TableNextRow();
                 ImGui.TableNextColumn();
                 var enabled = Enabled(entry);
-                if (ImGui.Checkbox(entry.Name + "###toggle." + entry.Id, ref enabled))
+                if (ToolboxUi.Toggle(entry.Name, ref enabled, "translation." + entry.Id))
                 {
                     try { SetEnabled(entry, enabled); saveError = null; }
                     catch (Exception error)

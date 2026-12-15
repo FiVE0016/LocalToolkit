@@ -18,7 +18,7 @@ AssemblyLoadContext.Default.Resolving += (context, name) =>
 };
 const BindingFlags all = BindingFlags.DeclaredOnly | BindingFlags.Public | BindingFlags.NonPublic |
                          BindingFlags.Static | BindingFlags.Instance;
-int checkedCount = 0, failures = 0;
+int checkedCount = 0, contractCount = 0, failures = 0;
 foreach (var file in paths.Skip(1))
 {
     var assembly = AssemblyLoadContext.Default.LoadFromAssemblyPath(file);
@@ -56,11 +56,22 @@ foreach (var file in paths.Skip(1))
             Probe("BossMod.Services.TickService", "Update/0");
             Probe("BossMod.Autorotation.RotationModuleManager", "Update/3", "ResolveTargetOverride/2");
             Probe("BossMod.ActorState", "Find/1");
+            Probe("BossMod.AIHints", "GoalSingleTarget/6/BossMod.Actor", "GoalSingleTarget/5/BossMod.WPos", "Clear/0");
+            Probe("BossMod.AIHints", "GoalSingleTarget/5/BossMod.Actor", "GoalAOECircle/1", "GoalAOECone/3",
+                "GoalAOERect/4", "GoalCombined/3");
+            Probe("BossMod.AIHints+GoalList", assembly.GetType("BossMod.GoalFn") == null ? "Add/1" : "Add/1/BossMod.GoalFn");
             Probe("BossMod.ActionQueue+Entry", "get_Manual");
             Probe("BossMod.MovementOverride", "set_DesiredDirection", "set_DesiredSpinDirection", "set_MisdirectionThreshold");
             break;
         case "WrathCombo":
             const string controller = "WrathCombo.AutoRotation.AutoRotationController";
+            Probe("WrathCombo.Core.Configuration", "get_CustomIntValues/0");
+            Probe("WrathCombo.Combos.PvP.MNKPvP+MNKPvP_Burst", "Invoke/1/System.UInt32");
+            Probe("WrathCombo.Native.CustomActionHelper", "OneButtonRotationChecker/3", "GetActionId/1", "CustomActionEnabled/1");
+            Probe("WrathCombo.Core.ActionReplacer", "GetAdjustedAction/1/System.UInt32", "get_ActionReplacingEnabled",
+                "OriginalHook/1/System.UInt32");
+            Probe("WrathCombo.CustomComboNS.Functions.CustomComboFunctions",
+                "get_OverrideTarget", "set_OverrideTarget", "get_CurrentTarget");
             Probe("WrathCombo.Services.IPC.Helper", "get_IPCEnabled");
             Probe("WrathCombo.Services.IPC.Leasing", "SuspendLeases");
             Probe("WrathCombo.Data.ActionWatching", "UseActionDetour", "CheckForChangedTarget/3");
@@ -69,8 +80,22 @@ foreach (var file in paths.Skip(1))
             Probe(controller + "+DPSTargeting", "Query/1", "get_BaseSelection");
             Probe("WrathCombo.AutoRotation.AutoRotationConfigIPCWrapper", "get_DPSRotationMode");
             Probe("WrathCombo.CustomComboNS.Functions.CustomComboFunctions",
-                "NumberOfEnemiesInRange/3", "ActionReady/3", "IsInLineOfSight/1");
+                "NumberOfEnemiesInRange/3", "ActionReady/3", "IsInLineOfSight/1", "IsEnabled/1/WrathCombo.Combos.Preset");
             Probe("WrathCombo.Extensions.StatusExtensions", "get_IsInvincible/1/Dalamud.Game.ClientState.Objects.Types.IBattleChara");
+            try
+            {
+                foreach (var (name, match) in WrathPositionalContract.Check(file))
+                {
+                    Console.WriteLine($"{(match ? "OK" : "NEW")} contract {name}");
+                    contractCount++;
+                    if (!match) failures++;
+                }
+            }
+            catch (Exception ex)
+            {
+                failures++;
+                Console.Error.WriteLine($"ERROR WrathCombo positional contract {ex.GetBaseException().Message}");
+            }
             break;
         case "AutoDuty":
             const string manager = "AutoDuty.Managers.ActionsManager";
@@ -81,5 +106,5 @@ foreach (var file in paths.Skip(1))
         default: throw new NotSupportedException(Path.GetFileName(file));
     }
 }
-Console.WriteLine($"# {checkedCount} methods, {failures} differences or errors");
+Console.WriteLine($"# {checkedCount} methods, {contractCount} contracts, {failures} differences or errors");
 return failures == 0 && checkedCount > 0 ? 0 : 1;

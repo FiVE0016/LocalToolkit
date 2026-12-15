@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../JobGaugeOrder.cs" Link="JobGaugeOrder.cs" />
+    <Compile Include="../../QuickPanelOrder.cs" Link="QuickPanelOrder.cs" />
+  </ItemGroup>
+  <PropertyGroup Condition="'$(DALAMUD_HOME)' != ''">
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <DefineConstants>$(DefineConstants);TEST_NATIVE_LAYERS</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(DALAMUD_HOME)' != ''">
+    <Reference Include="InteropGenerator.Runtime" HintPath="$(DALAMUD_HOME)/InteropGenerator.Runtime.dll" />
+    <Reference Include="FFXIVClientStructs" HintPath="$(DALAMUD_HOME)/FFXIVClientStructs.dll" />
+    <Reference Include="Dalamud" HintPath="$(DALAMUD_HOME)/Dalamud.dll" />
+    <Compile Include="../../NativeUiLayers.cs" Link="NativeUiLayers.cs" />
+  </ItemGroup>
+</Project>
