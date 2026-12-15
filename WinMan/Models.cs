@@ -80,6 +80,10 @@ public sealed class ManagedMember
     public ScreenRect OriginalDockBounds { get; set; }
     // V1 stored visibility, which did not distinguish an inactive tab from a closed window.
     public bool RestoreOnStartup { get; set; } = true;
+    // 常用只影响下一次游戏启动，不代替当前的开关状态。
+    public bool Favorite { get; set; }
+    [JsonIgnore] internal bool FavoritePending { get; set; }
+    [JsonIgnore] internal bool NeedsRestore => !HasRendered && (RestoreOnStartup || FavoritePending);
     /// <summary>
     /// 窗口所属插件的 InternalName。导入时确定；汉化后窗口标题是中文，
     /// 靠标题反查插件会失败，所以这里直接记下来，恢复时不再猜。
@@ -88,20 +92,31 @@ public sealed class ManagedMember
     [JsonIgnore] public bool Attached { get; set; }
     [JsonIgnore] internal volatile bool HasRendered;
     private int missedRenderFrames;
+    private int lastMissingFrame;
+    private double missingSince;
     [JsonIgnore] public int UndockedFrames { get; set; }
     /// <summary>已经记过「找不到窗口」的日志，避免每帧刷屏。</summary>
     [JsonIgnore] public bool MissingLogged { get; set; }
 
-    internal bool ObserveRender(bool wasRecentlyRendered)
+    internal bool ObserveRender(bool wasRecentlyRendered, int frame, double now)
     {
         if (wasRecentlyRendered)
         {
             HasRendered = true;
+            FavoritePending = false;
             missedRenderFrames = 0;
         }
-        else if (!RestoreOnStartup || !HasRendered || ++missedRenderFrames < 6)
+        else
         {
-            return false;
+            if (!RestoreOnStartup || !HasRendered) return false;
+            // 高帧率下退出前短暂停画就能跨过 6 帧。全局隐藏、登出等中断后重新计时。
+            if (missedRenderFrames == 0 || frame != lastMissingFrame + 1)
+            {
+                missedRenderFrames = 0;
+                missingSince = now;
+            }
+            lastMissingFrame = frame;
+            if (++missedRenderFrames < 6 || now - missingSince < 0.3) return false;
         }
 
         if (RestoreOnStartup == wasRecentlyRendered) return false;

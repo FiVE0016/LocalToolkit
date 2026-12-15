@@ -223,7 +223,7 @@ public sealed class Plugin : IDalamudPlugin
         }
         try
         {
-            windowManager = new WindowManagerModule(pi, commands, log, framework, clientState, interop,
+            windowManager = new WindowManagerModule(pi, commands, log, framework, clientState, condition, interop,
                 installerIcons => MaintenancePanel.DrawMaintenance(retry, iconFix, squadron, installerIcons, idleKeepAlive, session),
                 () => MaintenancePanel.DrawCombat(targetPriority, sheathedAutomation, incomingAutoTarget, movementCast, wrathTankTarget,
                     playerUtility),

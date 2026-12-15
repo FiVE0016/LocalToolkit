@@ -6,13 +6,15 @@ using System.Collections;
 using Dalamud.Bindings.ImGui;
 using Newtonsoft.Json;
 
-internal static unsafe class Program
+internal static unsafe partial class Program
 {
     const BindingFlags B = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
     static Assembly kit = null!;
     static object mgr = null!, config = null!;
     static int saves, passes;
     static bool openA = true, openB = true, openC = true;
+    const string Settings = "自用工具箱###LocalToolkit.WinMan.Settings";
+    static bool openSettings;
     static Type T(string name) => kit.GetType("LocalToolkit.WinMan." + name, true)!;
     static object? Read(object target, string name) => target.GetType().GetProperty(name, B)?.GetValue(target) ?? target.GetType().GetField(name, B)?.GetValue(target);
     static void Write(object target, string name, object value) => target.GetType().GetProperty(name, B)!.SetValue(target, value);
@@ -41,6 +43,7 @@ internal static unsafe class Program
             DrawMember("Member A", ref openA, new(55, 80));
             DrawMember("Member B", ref openB, new(600, 80));
             DrawMember("Member C", ref openC, new(1150, 80));
+            DrawMember(Settings, ref openSettings, new(90, 400));
             ImGui.EndFrame();
             if (Read(mgr, "Error") is string msg) throw new Exception("Controller error: " + msg);
         }
@@ -90,6 +93,8 @@ internal static unsafe class Program
         Frame(5);
         openB = false;
         Frame(12);
+        Check((bool)Read(Members(group)[1]!, "RestoreOnStartup")!, "short render gap keeps open member");
+        Frame(20);
         Check(Members(group).Count == 2 && (bool)Read(Members(group)[0]!, "RestoreOnStartup")! && !(bool)Read(Members(group)[1]!, "RestoreOnStartup")!, "mixed open and closed members tracked");
         return group;
     }
@@ -220,6 +225,100 @@ internal static unsafe class Program
         monitors[0] = original;
         Frame(2);
     }
+    static void TestFavoriteMembers()
+    {
+        var g = MakeAB();
+        var member = Members(g)[1]!;
+        var before = Snapshot(g);
+        var legacy = JsonConvert.DeserializeObject("""{"NativeName":"Old","RestoreOnStartup":false}""", T("ManagedMember"))!;
+        Check(!(bool)Read(legacy, "Favorite")! && !(bool)Read(legacy, "NeedsRestore")!, "old closed entries default to ordinary windows");
+        Write(member, "Favorite", true);
+        Frame(5);
+        Check(Snapshot(g) == before && !(bool)Read(member, "NeedsRestore")!, "checking a favorite does not open it in this session");
+        Write(g, "SelectedMemberId", Id("Member A"));
+        var saved = JsonConvert.SerializeObject(g);
+        Run("Release", g); Frame(4);
+        g = JsonConvert.DeserializeObject(saved, T("ManagedGroup"))!;
+        Groups.Add(g);
+        member = Members(g)[1]!;
+        var prepare = T("WindowManagerModule").GetMethod("PrepareStartup", BindingFlags.Static | BindingFlags.NonPublic)!;
+        var boot = Enum.Parse(prepare.GetParameters()[1].ParameterType, "Boot");
+        prepare.Invoke(null, [config, boot]);
+        Check((bool)Read(member, "Favorite")! && (bool)Read(member, "NeedsRestore")! && Snapshot(g) == before,
+            "boot includes the saved favorite without claiming it opened");
+        Check(!JsonConvert.SerializeObject(g).Contains("FavoritePending"), "startup request is not persisted");
+        Run("SetStartupHold", true);
+        Frame(4);
+        Check((bool)Read(mgr, "StartupHoldActive")! && Snapshot(g) == before, "favorite does not create a phantom tab");
+        openB = true;
+        Frame(4);
+        Check((bool)Read(member, "HasRendered")! && !(bool)Read(member, "NeedsRestore")! &&
+            (bool)Read(member, "RestoreOnStartup")!, "startup parking recognizes a self-opening favorite");
+        Run("BeginStartupLayout", (object)Array.CreateInstance(T("ManagedMember"), 0));
+        Frame(4);
+        Check(Equals(Read(g, "SelectedMemberId"), Id("Member A")), "extra startup window keeps previous tab selected");
+        Run("RevealWindow", "Member B"); Frame(4);
+        Check(Equals(Read(g, "SelectedMemberId"), Id("Member B")), "manual show selects an already-open favorite");
+        openB = false;
+        Frame(40);
+        Check(Snapshot(g) == before && !(bool)Read(member, "NeedsRestore")! && (bool)Read(member, "Favorite")!,
+            "manual close of favorite lasts until next game boot");
+        Run("Minimize", g); Frame(4);
+        Run("RevealWindow", "Member A"); Frame(4);
+        Check(Snapshot(g) == before, "unfold does not reopen a closed favorite");
+        Write(member, "Favorite", false);
+        var ordinary = JsonConvert.DeserializeObject(JsonConvert.SerializeObject(g), T("ManagedGroup"))!;
+        Run("Release", g); Frame(4);
+        Groups.Add(ordinary);
+        prepare.Invoke(null, [config, boot]);
+        Check(!(bool)Read(Members(ordinary)[1]!, "NeedsRestore")!, "unchecking restores ordinary closed behavior on next boot");
+        var settings = Activator.CreateInstance(T("ManagedMember"))!;
+        Write(settings, "NativeName", "多屏窗口管理###LocalToolkit.WinMan.Settings");
+        Write(settings, "RestoreOnStartup", false);
+        Members(ordinary).Add(settings);
+        Run("Minimize", ordinary); Frame(4);
+        Check((bool)Read(ordinary, "Collapsed")!, "old toolkit title in collapsed group");
+        openSettings = true;
+        Run("RevealWindow", Settings); Frame(4);
+        Check(!(bool)Read(ordinary, "Collapsed")! && Equals(Read(ordinary, "SelectedMemberId"), Id(Settings)),
+            "manual command reveals the old toolkit title before its first draw");
+        Run("Release", ordinary); Frame(4);
+        openSettings = false;
+    }
+
+    static void TestShutdown()
+    {
+        var shuttingDown = false;
+        Write(mgr, "IsUnloading", (Func<bool>)(() => shuttingDown));
+        Run("Initialize");
+        var g = MakeAB();
+        Write(Members(g)[1]!, "Favorite", true);
+        var baseline = Snapshot(g);
+        openA = false;
+        Frame(12);
+        Run("SetHidden", true); Frame(70);
+        Run("SetHidden", false); Frame(12);
+        Check(Snapshot(g) == baseline, "hidden frames do not count toward a close");
+        var loggingOut = mgr.GetType().GetField("LoggingOut", B)!;
+        loggingOut.SetValue(mgr, true); Frame(80);
+        loggingOut.SetValue(mgr, false); Frame(12);
+        Check(Snapshot(g) == baseline, "logout pauses inference and resets the missing-frame timer");
+        Frame(28);
+        Check(!(bool)Read(Members(g)[0]!, "RestoreOnStartup")!, "ordinary closure is tracked again after canceled logout");
+        openA = true; Frame(5);
+        Check(Snapshot(g) == baseline, "manual reopen is tracked");
+        ImGui.GetIO().DeltaTime = 1f / 240;
+        openA = false; Frame(21);
+        Check(Snapshot(g) == baseline, "88 ms of absent frames before shutdown at 240 FPS do not close windows");
+        var count = saves;
+        shuttingDown = true;
+        Frame(260);
+        Check(Snapshot(g) == baseline && saves == count, "late render callbacks after framework shutdown cannot save false closes");
+        Run("Dispose");
+        Check(Snapshot(g) == baseline && (bool)Read(Members(g)[1]!, "Favorite")! && saves == count,
+            "exit preserves mixed states and favorites without overwriting the backup");
+    }
+
     static void Test()
     {
         Run("SetStartupHold", true);
@@ -227,6 +326,7 @@ internal static unsafe class Program
         Run("Initialize");
         Frame(3);
         Check(!(bool)Read(config, "ConfirmGroupClose")! && !(bool)Read(config, "HideToCorner")!, "both new settings are opt-in");
+        TestFavoriteMembers();
         TestSavedLayout();
         var g = MakeAB();
         var baseline = Snapshot(g);
@@ -300,13 +400,20 @@ internal static unsafe class Program
             ref var monitors = ref ImGui.GetPlatformIO().Monitors;
             monitors.EnsureCapacity(1); monitors.Resize(1);
             monitors[0] = new ImGuiPlatformMonitor(Vector2.Zero, io.DisplaySize, Vector2.Zero, new(1920, 1040), 1);
-            config = Activator.CreateInstance(T("Configuration"))!;
-            Write(config, "RefreshMonitors", false);
             var logger = DispatchProxy.Create(dal.GetType("Dalamud.Plugin.Services.IPluginLog", true)!, typeof(Log));
-            var dispatcher = RuntimeHelpers.GetUninitializedObject(T("RenderDispatcher"));
-            var ctor = T("DockManager").GetConstructors(B).Single(c => c.GetParameters()[0].ParameterType == config.GetType());
-            mgr = ctor.Invoke([config, (Action)(() => saves++), logger, dispatcher, null]);
+            void CreateManager()
+            {
+                config = Activator.CreateInstance(T("Configuration"))!;
+                Write(config, "RefreshMonitors", false);
+                var dispatcher = RuntimeHelpers.GetUninitializedObject(T("RenderDispatcher"));
+                var ctor = T("DockManager").GetConstructors(B).Single(c => c.GetParameters()[0].ParameterType == config.GetType());
+                mgr = ctor.Invoke([config, (Action)(() => saves++), logger, dispatcher, null]);
+            }
+            TestRestoreSchedule(dal);
+            CreateManager();
             Test();
+            CreateManager();
+            TestShutdown();
             Console.WriteLine($"Success: {passes} cases. No game process, platform window, or file-backed layout.");
             return 0;
         }

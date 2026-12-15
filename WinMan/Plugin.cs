@@ -13,6 +13,7 @@ internal sealed partial class WindowManagerModule
     private readonly ICommandManager commands;
     private readonly IPluginLog log;
     private readonly IFramework framework;
+    private readonly ICondition condition;
     private readonly WindowConfigurationStore configStore;
     private readonly Configuration config;
     private readonly DockManager? manager;
@@ -31,7 +32,7 @@ internal sealed partial class WindowManagerModule
     private string? orderDragGroupId;
 
     public WindowManagerModule(IDalamudPluginInterface pluginInterface, ICommandManager commandManager,
-        IPluginLog pluginLog, IFramework pluginFramework, IClientState pluginClientState, IGameInteropProvider interop,
+        IPluginLog pluginLog, IFramework pluginFramework, IClientState pluginClientState, ICondition condition, IGameInteropProvider interop,
         Action<InstallerIconRepair>? drawMaintenance = null, Action? drawCombat = null, Action? drawItems = null,
         Action? drawTranslations = null)
     {
@@ -39,6 +40,7 @@ internal sealed partial class WindowManagerModule
         commands = commandManager;
         log = pluginLog;
         framework = pluginFramework;
+        this.condition = condition;
         this.drawMaintenance = drawMaintenance;
         this.drawCombat = drawCombat;
         this.drawItems = drawItems;
@@ -48,10 +50,9 @@ internal sealed partial class WindowManagerModule
         var migrated = WindowConfigurationStore.Normalize(config, out var duplicates);
         if (duplicates > 0) log.Information("多屏窗口管理已合并 {Count} 条重复窗口记录。", duplicates);
         if (migrated || configStore.WasRecovered) Save();
-        open = !config.Groups.Any(group => group.Members.Exists(member =>
-            !member.RestoreOnStartup && RestoreMatch.WindowKey(member.NativeName).SequenceEqual(RestoreMatch.WindowKey(SettingsWindowName))));
+        open = PrepareStartup(config, pi.Reason);
         installerIcons = new InstallerIconRepair(pi, log);
-        try { manager = new DockManager(pi, config, Save, log, interop); }
+        try { manager = new DockManager(pi, config, Save, log, interop) { IsUnloading = () => framework.IsFrameworkUnloading }; }
         catch (Exception ex) { error = ex.Message; log.Error(ex, "多屏窗口管理未启用。"); }
         // 启动闸门：只有「插件加载时游戏还没登录」（正常启动游戏）才启用「等齐再一起显示」。
         // 游戏中用插件管理器重新启用插件时不启用，保持原来的即时显示，避免无故空白几秒。
@@ -66,7 +67,11 @@ internal sealed partial class WindowManagerModule
         framework.Update += OnFrameworkUpdate;
     }
 
-    private void Save() => configStore.Save(config);
+    private void Save()
+    {
+        // 退出时即使还在跑渲染回调，也不要覆盖已保存的配置和上一份备份。
+        if (!framework.IsFrameworkUnloading) configStore.Save(config);
+    }
     private void Show()
     {
         // Reuse Dalamud's own display gate and ShowUi notification, including unowned plugin windows.
@@ -128,7 +133,7 @@ internal sealed partial class WindowManagerModule
 
     private void Draw()
     {
-        if (disposed) return;
+        if (disposed || framework.IsFrameworkUnloading) return;
         try { manager?.Initialize(); }
         catch (Exception ex) { error = ex.Message; log.Error(ex, "窗口管理初始化失败。"); manager?.Dispose(); }
         if (!open) return;
@@ -245,45 +250,8 @@ internal sealed partial class WindowManagerModule
                 ToolboxHelp.Inline(WindowHelpTopics.GroupControls);
                 if (ImGui.TreeNode("组合中的窗口"))
                 {
-                    ManagedMember? pendingRemove = null;
-                    for (var i = 0; i < group.Members.Count; i++)
-                    {
-                        var member = group.Members[i];
-                        ImGui.PushID(i);
-                        try
-                        {
-                            ImGui.TextUnformatted($"{i + 1}. {member.NativeName.Split("##", 2, StringSplitOptions.None)[0]}");
-                            ImGui.SameLine();
-                            if (ImGui.SmallButton("移出组合")) pendingRemove = member;
-                        ImGui.SameLine();
-                        var preview = string.IsNullOrEmpty(member.OwnerInternalName)
-                                ? "归属：自动识别"
-                                : $"归属：{OwnerLabel(member.OwnerInternalName)}";
-                            if (ImGui.BeginCombo("##owner", preview))
-                            {
-                                if (ImGui.Selectable("自动识别", string.IsNullOrEmpty(member.OwnerInternalName)))
-                                {
-                                    member.OwnerInternalName = string.Empty;
-                                    Save();
-                                }
-                                foreach (var plugin in pi.InstalledPlugins)
-                                {
-                                    if (plugin == null) continue;
-                                    var selected = string.Equals(member.OwnerInternalName, plugin.InternalName, StringComparison.OrdinalIgnoreCase);
-                                    if (ImGui.Selectable($"{plugin.Name}（{plugin.InternalName}）##{plugin.InternalName}", selected))
-                                    {
-                                        member.OwnerInternalName = plugin.InternalName;
-                                        Save();
-                                    }
-                                }
-                                ImGui.EndCombo();
-                            }
-                        }
-                        finally { ImGui.PopID(); }
-                    }
-                    if (pendingRemove != null) manager!.RemoveMember(group, pendingRemove);
-                    ImGui.TextWrapped("重启后靠这里认领窗口：显示「自动识别」的条目在启动时按标题猜，猜不到会跳过并把原因写进日志。猜错的可以在这里手动指定插件。");
-                    ImGui.TreePop();
+                    try { DrawMembers(group); }
+                    finally { ImGui.TreePop(); }
                 }
             }
             finally { ImGui.PopID(); }
@@ -295,6 +263,80 @@ internal sealed partial class WindowManagerModule
             ToolboxHelp.Inline(WindowHelpTopics.GroupControls);
             ImGui.TextWrapped("要移出单个窗口，请在「组合中的窗口」点「移出组合」。关闭组合右上角的 × 会解除整个组合。");
         }
+    }
+
+    private void DrawMembers(ManagedGroup group)
+    {
+        ImGui.TextWrapped("「常用」窗口即使手动关闭，下次启动游戏也会尝试打开。其他窗口按上次开关状态恢复。");
+        if (!ImGui.BeginTable("##members", 4, ImGuiTableFlags.RowBg | ImGuiTableFlags.SizingStretchProp)) return;
+        ManagedMember? pendingRemove = null;
+        try
+        {
+            ImGui.TableSetupColumn("常用", ImGuiTableColumnFlags.WidthFixed, Math.Max(ImGui.CalcTextSize("常用").X, ImGui.GetFrameHeight()));
+            ImGui.TableSetupColumn("窗口", ImGuiTableColumnFlags.WidthStretch, 0.55f);
+            ImGui.TableSetupColumn("归属", ImGuiTableColumnFlags.WidthStretch, 0.45f);
+            ImGui.TableSetupColumn("操作", ImGuiTableColumnFlags.WidthFixed, ImGui.CalcTextSize("移出组合").X + 2 * ImGui.GetStyle().FramePadding.X);
+            ImGui.TableHeadersRow();
+            for (var i = 0; i < group.Members.Count; i++)
+            {
+                var member = group.Members[i];
+                ImGui.TableNextRow();
+                ImGui.PushID(i);
+                try
+                {
+                    ImGui.TableNextColumn();
+                    var favorite = member.Favorite;
+                    if (ImGui.Checkbox("##favorite", ref favorite))
+                    {
+                        member.Favorite = favorite;
+                        if (!favorite) member.FavoritePending = false;
+                        Save();
+                    }
+                    if (ImGui.IsItemHovered()) ImGui.SetTooltip("下次启动游戏时自动打开，本次开关状态保持不变。");
+                    ImGui.TableNextColumn();
+                    ImGui.AlignTextToFramePadding();
+                    ImGui.TextUnformatted($"{i + 1}. {MemberTitle(member)}");
+                    if (ImGui.IsItemHovered())
+                    {
+                        ImGui.BeginTooltip();
+                        ImGui.TextUnformatted(member.NativeName);
+                        ImGui.EndTooltip();
+                    }
+                    ImGui.TableNextColumn();
+                    DrawOwnerPicker(member);
+                    ImGui.TableNextColumn();
+                    if (ImGui.SmallButton("移出组合")) pendingRemove = member;
+                }
+                finally { ImGui.PopID(); }
+            }
+        }
+        finally { ImGui.EndTable(); }
+        if (pendingRemove != null) manager!.RemoveMember(group, pendingRemove);
+        ImGui.TextWrapped("无法恢复时，可在「归属」手动指定插件。插件需要提供对应的主界面或设置入口，部分子窗口仍需手动打开。");
+    }
+
+    private void DrawOwnerPicker(ManagedMember member)
+    {
+        var preview = string.IsNullOrEmpty(member.OwnerInternalName) ? "自动识别" : OwnerLabel(member.OwnerInternalName);
+        ImGui.SetNextItemWidth(-1);
+        if (!ImGui.BeginCombo("##owner", preview)) return;
+        try
+        {
+            if (ImGui.Selectable("自动识别", string.IsNullOrEmpty(member.OwnerInternalName)))
+            {
+                member.OwnerInternalName = string.Empty;
+                Save();
+            }
+            foreach (var plugin in pi.InstalledPlugins)
+            {
+                if (plugin == null) continue;
+                var selected = string.Equals(member.OwnerInternalName, plugin.InternalName, StringComparison.OrdinalIgnoreCase);
+                if (!ImGui.Selectable($"{plugin.Name}（{plugin.InternalName}）##{plugin.InternalName}", selected)) continue;
+                member.OwnerInternalName = plugin.InternalName;
+                Save();
+            }
+        }
+        finally { ImGui.EndCombo(); }
     }
 
     private void DrawCandidates()

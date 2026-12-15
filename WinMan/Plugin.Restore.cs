@@ -1,3 +1,4 @@
+using Dalamud.Game.ClientState.Conditions;
 using Dalamud.Plugin;
 using Dalamud.Plugin.Services;
 
@@ -17,11 +18,39 @@ internal sealed partial class WindowManagerModule
     private DateTime restoreDeadline;
     private DateTime nextRestoreCheck;
 
-    private void OnFrameworkUpdate(IFramework framework) => UpdateWindowRestore(DateTime.UtcNow);
+    private static bool IsSettingsWindow(ManagedMember member)
+        => RestoreMatch.WindowKey(member.NativeName).SequenceEqual(RestoreMatch.WindowKey(SettingsWindowName));
+
+    // 只在随游戏启动时读取一次常用列表。工具箱自身直接设置初始开关，避免调用 Show 展开组合。
+    private static bool PrepareStartup(Configuration config, PluginLoadReason reason)
+    {
+        var openSettings = true;
+        foreach (var group in config.Groups)
+        foreach (var member in group.Members)
+        {
+            member.FavoritePending = reason == PluginLoadReason.Boot && group.Open && member.Favorite && !member.RestoreOnStartup;
+            if (IsSettingsWindow(member)) openSettings = group.Open && member.NeedsRestore;
+        }
+        return openSettings;
+    }
+
+    private void OnFrameworkUpdate(IFramework framework)
+    {
+        if (disposed || framework.IsFrameworkUnloading) return;
+        var loggingOut = condition[ConditionFlag.LoggingOut];
+        if (manager != null) manager.LoggingOut = loggingOut;
+        if (!loggingOut) UpdateWindowRestore(DateTime.UtcNow);
+    }
 
     private void UpdateWindowRestore(DateTime now)
     {
         if (restoreAt == null && deferredRestore.Count == 0 && restoreRetries.Count == 0) return;
+        if (manager is { Hidden: true })
+        {
+            // 恢复全局显示后先留出绘制时间，避免对已打开的窗口再次执行切换命令。
+            nextRestoreCheck = now.AddMilliseconds(500);
+            return;
+        }
         if (now < nextRestoreCheck) return;
         nextRestoreCheck = now.AddMilliseconds(500);
 
@@ -50,7 +79,7 @@ internal sealed partial class WindowManagerModule
             if (!group.Open) continue;
             foreach (var member in group.Members)
             {
-                if (!member.RestoreOnStartup || member.HasRendered) continue;
+                if (!member.NeedsRestore || IsSettingsWindow(member)) continue;
                 if (RestoreMatch.TryGetDalamudCommand(member.NativeName, out _)) continue;
                 var plugin = FindPluginFor(member);
                 if (plugin == null) continue;
@@ -71,51 +100,57 @@ internal sealed partial class WindowManagerModule
     {
         var opened = new List<ManagedMember>();
         var skipped = 0;
+        void Skip(ManagedMember member)
+        {
+            member.FavoritePending = false;
+            skipped++;
+        }
         var dirty = false;
         foreach (var group in config.Groups)
         {
             if (!group.Open) continue;
             foreach (var member in group.Members)
             {
-                if (!member.RestoreOnStartup || member.HasRendered) continue;
+                if (!member.NeedsRestore || IsSettingsWindow(member)) continue;
                 var title = MemberTitle(member);
                 if (RestoreMatch.TryGetDalamudCommand(member.NativeName, out var command))
                 {
                     if (restoredEntries.Add(command) && TryOpenDalamudWindow(title, command, retry: false)) opened.Add(member);
-                    else skipped++;
+                    else Skip(member);
                     continue;
                 }
 
                 var plugin = FindPluginFor(member);
-                if (plugin == null)
+                if (plugin == null && string.IsNullOrEmpty(member.OwnerInternalName))
                 {
-                    skipped++;
+                    Skip(member);
                     log.Information("[多屏窗口管理] 跳过「{Window}」：认不出所属插件。可在设置页「窗口与组合」里手动指定归属。", title);
                     continue;
                 }
-                if (!plugin.IsLoaded)
+                if (plugin == null || !plugin.IsLoaded)
                 {
+                    var owner = plugin?.InternalName ?? member.OwnerInternalName;
                     if (now < restoreDeadline)
                     {
                         deferredRestore.Add(member);
-                        log.Information("[多屏窗口管理] 延后恢复「{Window}」，等待插件 {Name} 加载。", title, plugin.InternalName);
+                        log.Information("[多屏窗口管理] 延后恢复「{Window}」，等待插件 {Name} 加载。", title, owner);
                     }
                     else
                     {
-                        skipped++;
-                        log.Information("[多屏窗口管理] 跳过「{Window}」：等候插件 {Name} 加载已超时。", title, plugin.InternalName);
+                        Skip(member);
+                        log.Information("[多屏窗口管理] 跳过「{Window}」：等候插件 {Name} 加载已超时。", title, owner);
                     }
                     continue;
                 }
                 if (TryRestorePluginWindow(member, plugin, deferred: false, ref dirty)) opened.Add(member);
-                else skipped++;
+                else Skip(member);
             }
         }
         if (dirty) Save();
         foreach (var member in opened)
             restoreRetries.Enqueue((member, now + RenderRetryDelay));
         if (opened.Count + deferredRestore.Count + skipped > 0)
-            log.Information("[多屏窗口管理] 恢复上次窗口：打开 {Opened} 个，延后 {Deferred} 个，跳过 {Skipped} 个。",
+            log.Information("[多屏窗口管理] 启动恢复窗口：请求打开 {Opened} 个，延后 {Deferred} 个，跳过 {Skipped} 个。",
                 opened.Count, deferredRestore.Count, skipped);
 
         // 即使暂时没有窗口可打开，也要让组合结束初始等待。
@@ -128,6 +163,7 @@ internal sealed partial class WindowManagerModule
         if (now >= restoreDeadline)
         {
             log.Information("[多屏窗口管理] 延后恢复已超时，放弃等待 {Count} 个窗口。", deferredRestore.Count);
+            foreach (var member in deferredRestore) member.FavoritePending = false;
             deferredRestore.Clear();
             return;
         }
@@ -145,12 +181,13 @@ internal sealed partial class WindowManagerModule
             deferredRestore.Remove(member);
             if (TryRestorePluginWindow(member, plugin, deferred: true, ref dirty))
                 restoreRetries.Enqueue((member, now + RenderRetryDelay));
+            else member.FavoritePending = false;
         }
         if (dirty) Save();
     }
 
     private bool CanStillRestore(ManagedMember member)
-        => member.RestoreOnStartup && !member.HasRendered
+        => member.NeedsRestore
             && config.Groups.Any(group => group.Open && group.Members.Contains(member));
 
     private bool TryRestorePluginWindow(ManagedMember member, IExposedPlugin plugin, bool deferred, ref bool dirty)
@@ -163,9 +200,10 @@ internal sealed partial class WindowManagerModule
         }
         var title = MemberTitle(member);
         var openConfig = ShouldOpenConfig(member, plugin);
-        if (!restoredEntries.Add(plugin.InternalName + (openConfig ? "|config" : "|main")))
+        if (!restoredEntries.Add(plugin.InternalName + (openConfig ? "|config" : "|main")) ||
+            HasRenderedEntry(plugin, openConfig))
         {
-            log.Information("[多屏窗口管理] 跳过「{Window}」：{Name} 的同类界面已经请求打开。", title, plugin.InternalName);
+            log.Information("[多屏窗口管理] 跳过「{Window}」：{Name} 的同类界面已显示或已请求打开。", title, plugin.InternalName);
             return false;
         }
         if (!openConfig && !plugin.HasMainUi)
@@ -189,6 +227,8 @@ internal sealed partial class WindowManagerModule
             restoreRetries.Dequeue();
             var member = pending.Member;
             if (!CanStillRestore(member)) continue;
+            // 此后不再发请求。恢复失败后用户自己打开窗口时应正常切换标签。
+            member.FavoritePending = false;
             var title = MemberTitle(member);
             if (RestoreMatch.TryGetDalamudCommand(member.NativeName, out var command))
             {
@@ -198,13 +238,19 @@ internal sealed partial class WindowManagerModule
             var plugin = FindPluginFor(member);
             if (plugin == null || !plugin.IsLoaded) continue;
             var openConfig = ShouldOpenConfig(member, plugin);
-            if ((openConfig || plugin.HasMainUi) && TryOpenPluginWindow(title, plugin, openConfig))
+            if ((openConfig || plugin.HasMainUi) && !HasRenderedEntry(plugin, openConfig) && TryOpenPluginWindow(title, plugin, openConfig))
                 log.Information("[多屏窗口管理] 补发窗口「{Window}」", title);
         }
     }
 
     private static bool ShouldOpenConfig(ManagedMember member, IExposedPlugin plugin)
         => plugin.HasConfigUi && (RestoreMatch.WantsConfigUi(member.NativeName) || !plugin.HasMainUi);
+
+    // 同一入口可能是开关。该入口的另一个成员已自行出现时，再调用可能反而把它关掉。
+    private bool HasRenderedEntry(IExposedPlugin plugin, bool openConfig)
+        => config.Groups.Any(group => group.Open && group.Members.Exists(other =>
+            other.HasRendered && string.Equals(other.OwnerInternalName, plugin.InternalName, StringComparison.OrdinalIgnoreCase)
+            && ShouldOpenConfig(other, plugin) == openConfig));
 
     private bool TryOpenPluginWindow(string title, IExposedPlugin plugin, bool openConfig)
     {

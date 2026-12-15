@@ -30,7 +30,7 @@ internal sealed unsafe partial class DockManager
     private uint memberResizeWindowId;
     private readonly HostTopMost hostTopMost = new();
     private readonly FrameStats frameStats = new();
-    private bool windowIdentityChanged;
+    private bool memberDataChanged;
     private string memberSizeInfo = string.Empty;
     private bool startupPending;
     private DateTime startupBeginAt;
@@ -80,7 +80,11 @@ internal sealed unsafe partial class DockManager
     private uint beforeHook, afterHook, endHook;
     private nint contextAddress;
     private volatile bool disposed;
-    private bool hidden, originalShift, originalSeparate, originalEdges, capturedIo, forceMonitorRefresh;
+    internal Func<bool> IsUnloading { get; init; } = static () => false;
+    internal volatile bool LoggingOut;
+    private volatile bool hidden;
+    internal bool Hidden => hidden;
+    private bool originalShift, originalSeparate, originalEdges, capturedIo, forceMonitorRefresh;
     private bool appliedShift, appliedSeparate, appliedEdges;
     private DateTime nextMonitorCheck;
     public string? Error { get; private set; }
@@ -165,8 +169,15 @@ internal sealed unsafe partial class DockManager
     {
         var window = ImGuiP.FindWindowByName(nativeName);
         foreach (var group in config.Groups)
-            if (group.Members.Any(m => m.NativeName == nativeName || (window.Handle != null && m.WindowId == window.ID)))
-                group.PendingCollapse = false;
+        {
+            var member = group.Members.Find(m => RestoreMatch.WindowKey(m.NativeName).SequenceEqual(RestoreMatch.WindowKey(nativeName))
+                || (window.Handle != null && m.WindowId == window.ID));
+            if (member == null) continue;
+            // 只有用户主动打开工具箱时才展开并切到该标签。兼容旧标题和首次绘制前的窗口。
+            member.FavoritePending = false;
+            group.SelectedMemberId = member.WindowId;
+            group.PendingCollapse = false;
+        }
         if (window.Handle != null) ImGuiP.SetWindowCollapsed(window, false, ImGuiCond.Always);
     });
     public void Import(uint id, ManagedGroup? target = null) => actions.Enqueue(() => ImportNow(id, target));
@@ -436,6 +447,8 @@ internal sealed unsafe partial class DockManager
         if (disposed || Error != null || (nint)context != contextAddress) return;
         try
         {
+            // 卫月开始卸载后框架更新先停，渲染回调仍可能持续到本插件被卸载。
+            if (IsUnloading()) return;
             var start = config.LogFrameStats ? Stopwatch.GetTimestamp() : 0;
             while (actions.TryDequeue(out var action)) action();
             DrawGroupCloseConfirmation();
@@ -458,11 +471,11 @@ internal sealed unsafe partial class DockManager
             }
             // ImGui 自己的 Debug 窗口（开发者模式下会被创建）不属于任何插件，藏掉，否则显示成一块灰方块。
             HideDebugWindow();
-            // 启动整理和全局隐藏会影响窗口提交，期间保留用户上一次的打开状态。
-            var openStateChanged = !hidden && !startupHold && !startupPending && UpdateMemberOpenState();
-            if (windowIdentityChanged || openStateChanged)
+            // 启动整理、登出和全局隐藏期间不能靠窗口缺席推断关闭。
+            if (!hidden && !startupHold && !startupPending && !LoggingOut && !IsUnloading()) UpdateMemberOpenState();
+            if (memberDataChanged)
             {
-                windowIdentityChanged = false;
+                memberDataChanged = false;
                 save();
             }
             if (start != 0)
@@ -477,21 +490,21 @@ internal sealed unsafe partial class DockManager
         catch (Exception ex) { Fail(ex); }
     }
 
-    private bool UpdateMemberOpenState()
+    private void UpdateMemberOpenState()
     {
         var frame = ImGui.GetFrameCount();
-        var changed = false;
+        var now = ImGui.GetTime();
         foreach (var group in config.Groups)
         {
             foreach (var member in group.Members)
             {
                 var window = ResolveWindow(member);
-                if (!member.ObserveRender(WasRecentlyRendered(window, frame))) continue;
-                changed = true;
-                if (member.RestoreOnStartup) group.SelectedMemberId = member.WindowId;
+                var fromFavorites = member.FavoritePending;
+                if (!member.ObserveRender(WasRecentlyRendered(window, frame), frame, now)) continue;
+                memberDataChanged = true;
+                if (member.RestoreOnStartup && !fromFavorites) group.SelectedMemberId = member.WindowId;
             }
         }
-        return changed;
     }
 
     private static bool WasRecentlyRendered(ImGuiWindowPtr window, int frame)
@@ -1145,7 +1158,8 @@ internal sealed unsafe partial class DockManager
         foreach (var member in startupMembers)
         {
             var window = ResolveWindow(member);
-            if (WasRecentlyRendered(window, frame)) member.HasRendered = true;
+            if (WasRecentlyRendered(window, frame))
+                memberDataChanged |= member.ObserveRender(true, frame, ImGui.GetTime());
             if (!member.HasRendered) (waiting ??= []).Add(MemberTitle(member));
         }
         if (waiting == null) return true;
@@ -1165,10 +1179,11 @@ internal sealed unsafe partial class DockManager
         var frame = ImGui.GetFrameCount();
         foreach (var member in group.Members)
         {
-            if (!member.RestoreOnStartup) continue;
+            if (!member.RestoreOnStartup && !member.FavoritePending) continue;
             var window = ResolveWindow(member);
             if (window.Handle == null) continue;
-            if (WasRecentlyRendered(window, frame)) member.HasRendered = true;
+            if (WasRecentlyRendered(window, frame))
+                memberDataChanged |= member.ObserveRender(true, frame, ImGui.GetTime());
             ImGui.SetWindowPos(member.NativeName, new Vector2(-32000, -32000), ImGuiCond.Always);
             window.Handle->Hidden = 0;
             // 启动等待期间仍要渲染（用来判断「画过一帧没有」），但系统窗口先藏掉，
@@ -1290,7 +1305,7 @@ internal sealed unsafe partial class DockManager
 
             member.WindowId = window.ID;
             member.MissingLogged = false;
-            windowIdentityChanged = true;
+            memberDataChanged = true;
         }
         member.NativeName = name;
         return window;
@@ -1597,7 +1612,13 @@ internal sealed unsafe partial class DockManager
                 foreach (var group in config.Groups.ToArray()) ReleaseNow(group, false);
                 RestoreIo();
                 resizeTrace.Dispose();
-                save();
+                if (IsUnloading())
+                {
+                    var members = config.Groups.SelectMany(group => group.Members).ToArray();
+                    log.Information("[多屏窗口管理] 卫月退出，停止记录开关。开启 {Open}/{Total} 个窗口，常用共 {Favorites} 个。",
+                        members.Count(member => member.RestoreOnStartup), members.Length, members.Count(member => member.Favorite));
+                }
+                else save();
             }
             catch (Exception ex) { log.Error(ex, "多屏窗口管理卸载恢复失败。"); }
             GC.KeepAlive(beforeCallback); GC.KeepAlive(afterCallback); GC.KeepAlive(endCallback);
