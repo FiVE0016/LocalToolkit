@@ -23,6 +23,7 @@ internal sealed unsafe partial class DockManager
     private readonly ImGuiContextHookCallback beforeCallback;
     private readonly ImGuiContextHookCallback afterCallback;
     private readonly ImGuiContextHookCallback endCallback;
+    private readonly ImGuiContextHookCallback statsCallback;
     private readonly ResizeFeedbackGuard resizeGuard = new();
     private readonly ResizeTrace resizeTrace;
     private readonly TabDragController tabDrag = new();
@@ -31,7 +32,7 @@ internal sealed unsafe partial class DockManager
     private readonly HostTopMost hostTopMost = new();
     private readonly FrameStats frameStats = new();
     private bool memberDataChanged;
-    private string memberSizeInfo = string.Empty;
+    private (ManagedMember Member, Vector2 Target, Vector2 Actual)? memberSizeInfo;
     private bool startupPending;
     private DateTime startupBeginAt;
     private DateTime startupDeadline;
@@ -75,7 +76,7 @@ internal sealed unsafe partial class DockManager
     private ManagedGroup[]? pendingGroupClose;
     private bool closingAllGroups;
     private const string GroupClosePopup = "确认解除组合###LocalToolkit.WinMan.ConfirmGroupClose";
-    private uint beforeHook, afterHook, endHook;
+    private uint beforeHook, afterHook, endHook, statsHook;
     private nint contextAddress;
     private volatile bool disposed;
     internal Func<bool> IsUnloading { get; init; } = static () => false;
@@ -86,7 +87,7 @@ internal sealed unsafe partial class DockManager
     private bool appliedShift, appliedSeparate, appliedEdges;
     private DateTime nextMonitorCheck;
     public string? Error { get; private set; }
-    public bool Ready => beforeHook != 0 && afterHook != 0 && endHook != 0 && Error == null;
+    public bool Ready => beforeHook != 0 && afterHook != 0 && endHook != 0 && statsHook != 0 && Error == null;
     public int MonitorCount { get; private set; }
     public int MonitorRefreshes { get; private set; }
     public int SuppressedResizeRequests => resizeGuard.SuppressedRequests;
@@ -111,6 +112,7 @@ internal sealed unsafe partial class DockManager
         beforeCallback = BeforeFrame;
         afterCallback = AfterFrame;
         endCallback = EndFrame;
+        statsCallback = AfterEndFrame;
         resizeTrace = new ResizeTrace(diagnosticsDirectory, log);
         startupTrace = new StartupTrace(log);
         // 时间轴从「插件构造」算起，日志里那一句「距插件构造 N 毫秒」用的就是它。
@@ -137,9 +139,11 @@ internal sealed unsafe partial class DockManager
         var before = new ImGuiContextHook(type: ImGuiContextHookType.NewFramePre, callback: beforeCallback);
         var after = new ImGuiContextHook(type: ImGuiContextHookType.NewFramePost, callback: afterCallback);
         var end = new ImGuiContextHook(type: ImGuiContextHookType.EndFramePre, callback: endCallback);
+        var stats = new ImGuiContextHook(type: ImGuiContextHookType.EndFramePost, callback: statsCallback);
         beforeHook = ImGuiP.AddContextHook(context, ref before);
         afterHook = ImGuiP.AddContextHook(context, ref after);
         endHook = ImGuiP.AddContextHook(context, ref end);
+        statsHook = ImGuiP.AddContextHook(context, ref stats);
         windowClose?.Initialize(contextAddress);
         if (windowClose?.Ready == true) log.Information("多屏窗口管理的成员关闭按钮已就绪。");
         log.Information("多屏窗口管理已准备，Dalamud {DalamudVersion} / ImGui {ImGuiVersion}。",
@@ -412,12 +416,19 @@ internal sealed unsafe partial class DockManager
         if (disposed || Error != null || (nint)context != contextAddress) return;
         try
         {
+            if (IsUnloading()) return;
+            var start = Stopwatch.GetTimestamp();
             dispatcher.MarkRenderThread();
+            var io = ImGui.GetIO();
+            var multi = (io.ConfigFlags & ImGuiConfigFlags.ViewportsEnable) != 0;
+            if (frameStats.BeginFrame(start, config, multi, hidden, IndependentWindowCount) is { } report)
+                LogFrameReport(report, multi);
+            memberSizeInfo = null;
             resizeTrace.Capture("before", resizeGuard.SuppressedRequests);
             resizeGuard.Process(context, config.GuardResizeFeedback);
-            var io = ImGui.GetIO();
             io.ConfigDockingWithShift = appliedShift = config.ShiftToDock;
-            io.ConfigViewportsNoAutoMerge = appliedSeparate = config.SeparateViewports;
+            // 保留卫月的 ViewportsEnable，由 ImGui 按游戏窗口边界决定是否另建视口。
+            io.ConfigViewportsNoAutoMerge = appliedSeparate = config.ForceSeparateWindows;
             io.ConfigWindowsResizeFromEdges = appliedEdges = config.ResizeFromEdges;
             if (forceMonitorRefresh || (config.RefreshMonitors && DateTime.UtcNow >= nextMonitorCheck))
             {
@@ -426,6 +437,7 @@ internal sealed unsafe partial class DockManager
                 if (MonitorLayout.Refresh()) MonitorRefreshes++;
             }
             MonitorCount = ImGui.GetPlatformIO().Monitors.Size;
+            frameStats.AddWork(Stopwatch.GetTimestamp() - start);
         }
         catch (Exception ex) { Fail(ex); }
     }
@@ -436,8 +448,10 @@ internal sealed unsafe partial class DockManager
         try
         {
             if (IsUnloading()) return;
+            var start = Stopwatch.GetTimestamp();
             ApplyMemberVisibility(context);
             resizeTrace.Capture("end", resizeGuard.SuppressedRequests);
+            frameStats.AddWork(Stopwatch.GetTimestamp() - start);
         }
         catch (Exception ex) { Fail(ex); }
     }
@@ -449,7 +463,7 @@ internal sealed unsafe partial class DockManager
         {
             // 卫月开始卸载后框架更新先停，渲染回调仍可能持续到本插件被卸载。
             if (IsUnloading()) return;
-            var start = config.LogFrameStats ? Stopwatch.GetTimestamp() : 0;
+            var start = Stopwatch.GetTimestamp();
             while (actions.TryDequeue(out var action)) action();
             DrawGroupCloseConfirmation();
             if (config.Groups.Count == 0 && (startupPending || startupHold))
@@ -474,14 +488,7 @@ internal sealed unsafe partial class DockManager
                 memberDataChanged = false;
                 save();
             }
-            if (start != 0)
-            {
-                frameStats.Add(start, ImGui.GetIO().Framerate);
-                var members = 0;
-                foreach (var group in config.Groups) members += group.Members.Count;
-                if (frameStats.TakeReport(members, config.SeparateViewports, hidden, memberSizeInfo) is { } report) log.Information(report);
-            }
-            else frameStats.Reset();
+            frameStats.AddWork(Stopwatch.GetTimestamp() - start);
         }
         catch (Exception ex) { Fail(ex); }
     }
@@ -620,6 +627,8 @@ internal sealed unsafe partial class DockManager
         var windowClass = new ImGuiWindowClass();
         windowClass.ViewportFlagsOverrideSet = fullscreen ? ImGuiViewportFlags.NoDecoration : ImGuiViewportFlags.None;
         ImGui.SetNextWindowClass(ref windowClass);
+        if (group.WindowMode != GroupWindowMode.Normal)
+            PreferGameViewport(group.Bounds.Position, new Vector2(Math.Max(160, group.Bounds.Width), stripHeight));
         var visible = ImGui.Begin(group.NativeName, ref open, flags);
         try
         {
@@ -736,8 +745,9 @@ internal sealed unsafe partial class DockManager
         for (var i = 0; i < members.Length; i++)
         {
             var member = members[i];
+            if (!member.RestoreOnStartup) continue;
             var window = ResolveWindow(member);
-            if (window.Handle == null || !member.RestoreOnStartup) continue;
+            if (window.Handle == null) continue;
             var tooltip = MemberTitle(member);
             var caption = tooltip;
             if (member.NativeName.EndsWith(AiWindowId, StringComparison.OrdinalIgnoreCase))
@@ -1013,7 +1023,7 @@ internal sealed unsafe partial class DockManager
         if (size.X < 1 || size.Y < 1) return;
         foreach (var member in group.Members)
         {
-            if (!member.RestoreOnStartup) continue;
+            if (!member.RestoreOnStartup || member.WindowId != group.SelectedMemberId) continue;
             var window = ResolveWindow(member);
             if (window.Handle == null) continue;
             if (member.WindowId == group.SelectedMemberId)
@@ -1070,7 +1080,7 @@ internal sealed unsafe partial class DockManager
                 // 诊断用：把「我们要求的尺寸」和「窗口实际尺寸」都记下来，
                 // 用来判断某些窗口（例如 Dalamud 设置）是不是被它自己的 SetNextWindowSize 覆盖了。
                 if (config.LogFrameStats)
-                    memberSizeInfo = $"选中成员「{MemberTitle(member)}」期望 {target.X:F0}×{target.Y:F0}，实际 {actualNow.X:F0}×{actualNow.Y:F0}";
+                    memberSizeInfo = (member, target, actualNow);
             }
         }
     }
@@ -1542,7 +1552,7 @@ internal sealed unsafe partial class DockManager
     {
         if (disposed) return;
         disposed = true;
-        if (beforeHook == 0 && afterHook == 0 && endHook == 0) return;
+        if (beforeHook == 0 && afterHook == 0 && endHook == 0 && statsHook == 0) return;
         _ = dispatcher.Run(() =>
         {
             windowClose?.Dispose();
@@ -1551,7 +1561,8 @@ internal sealed unsafe partial class DockManager
             if (beforeHook != 0) ImGuiP.RemoveContextHook(context, beforeHook);
             if (afterHook != 0) ImGuiP.RemoveContextHook(context, afterHook);
             if (endHook != 0) ImGuiP.RemoveContextHook(context, endHook);
-            beforeHook = afterHook = endHook = 0;
+            if (statsHook != 0) ImGuiP.RemoveContextHook(context, statsHook);
+            beforeHook = afterHook = endHook = statsHook = 0;
             try
             {
                 foreach (var group in config.Groups.ToArray()) ReleaseNow(group, false);
@@ -1567,6 +1578,7 @@ internal sealed unsafe partial class DockManager
             }
             catch (Exception ex) { log.Error(ex, "多屏窗口管理卸载恢复失败。"); }
             GC.KeepAlive(beforeCallback); GC.KeepAlive(afterCallback); GC.KeepAlive(endCallback);
+            GC.KeepAlive(statsCallback);
         }).ContinueWith(task => { if (task.IsFaulted) log.Error(task.Exception!, "多屏窗口管理清理任务失败。"); }, TaskScheduler.Default);
     }
 }

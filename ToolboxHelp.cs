@@ -143,6 +143,7 @@ internal static class ToolboxHelp
         ("窗口行为与诊断",
         [
             WindowHelpTopics.ShiftDock,
+            WindowHelpTopics.MultiMonitorPerformance,
             WindowHelpTopics.SeparateViewports,
             WindowHelpTopics.ResizeEdges,
             WindowHelpTopics.MonitorSync,

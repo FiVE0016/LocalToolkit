@@ -37,6 +37,7 @@ internal sealed unsafe partial class DockManager
                 ImGuiViewportFlags.NoFocusOnAppearing,
         };
         ImGui.SetNextWindowClass(ref windowClass);
+        PreferGameViewport(pos, new Vector2(size));
         ImGui.SetNextWindowPos(pos, ImGuiCond.Always);
         ImGui.SetNextWindowSize(new Vector2(size), ImGuiCond.Always);
         ImGui.PushStyleVar(ImGuiStyleVar.WindowMinSize, Vector2.One);

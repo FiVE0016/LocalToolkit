@@ -374,9 +374,19 @@ internal sealed partial class WindowManagerModule
         var shift = config.ShiftToDock;
         if (ImGui.Checkbox("按住 Shift 才触发停靠", ref shift)) { config.ShiftToDock = shift; changed = true; }
         ToolboxHelp.Inline(WindowHelpTopics.ShiftDock);
-        var separate = config.SeparateViewports;
-        if (ImGui.Checkbox("副屏窗口独立，减少被游戏窗口自动吸收", ref separate)) { config.SeparateViewports = separate; changed = true; }
-        ToolboxHelp.Inline(WindowHelpTopics.SeparateViewports);
+        var optimize = config.MultiMonitorPerformance;
+        if (ImGui.Checkbox("多屏性能优化模式", ref optimize)) { config.MultiMonitorPerformance = optimize; changed = true; }
+        ToolboxHelp.Inline(WindowHelpTopics.MultiMonitorPerformance);
+        if (optimize)
+            ImGui.TextWrapped("游戏内的普通窗口优先合并，拖出游戏后可独立显示。关闭优化后恢复原来的独立窗口偏好。");
+        else
+        {
+            var separate = config.SeparateViewports;
+            if (ImGui.Checkbox("强制普通窗口独立显示", ref separate)) { config.SeparateViewports = separate; changed = true; }
+            ToolboxHelp.Inline(WindowHelpTopics.SeparateViewports);
+        }
+        if (manager is { } dockManager) DrawPerformanceStats(dockManager);
+        ImGui.Separator();
         var edges = config.ResizeFromEdges;
         if (ImGui.Checkbox("允许从窗口四边调整大小", ref edges)) { config.ResizeFromEdges = edges; changed = true; }
         ToolboxHelp.Inline(WindowHelpTopics.ResizeEdges);
@@ -429,11 +439,19 @@ internal sealed partial class WindowManagerModule
         if (changed) Save();
     }
 
+    private static void DrawPerformanceStats(DockManager dockManager)
+    {
+        var timing = dockManager.LatestTiming;
+        ImGui.TextWrapped($"独立窗口 {dockManager.IndependentWindowCount} 个，其中游戏区域内 {dockManager.IndependentInsideGame} 个，合计 {dockManager.IndependentPixels:N0} 像素");
+        ImGui.TextWrapped(timing.Count == 0 ? "正在采集帧耗时，约 1 秒后显示。" : timing.Summary);
+    }
+
     private void DrawAdvancedColumn(bool windowManagerReady)
     {
         drawMaintenance?.Invoke(installerIcons);
 
         if (!windowManagerReady || manager is not { } dockManager || !ImGui.CollapsingHeader("窗口诊断")) return;
+        DrawPerformanceStats(dockManager);
         var changed = false;
         var guard = config.GuardResizeFeedback;
         if (ImGui.Checkbox("防止拖动缩放时旧平台尺寸回写", ref guard)) { config.GuardResizeFeedback = guard; changed = true; }

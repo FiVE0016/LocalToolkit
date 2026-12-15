@@ -10,6 +10,8 @@ public sealed class Configuration
     public int Version { get; set; } = 1;
     public bool ShiftToDock { get; set; } = true;
     public bool SeparateViewports { get; set; } = true;
+    public bool MultiMonitorPerformance { get; set; }
+    [JsonIgnore] internal bool ForceSeparateWindows => SeparateViewports && !MultiMonitorPerformance;
     public bool ResizeFromEdges { get; set; } = true;
     public bool RefreshMonitors { get; set; } = true;
     public bool GuardResizeFeedback { get; set; } = true;

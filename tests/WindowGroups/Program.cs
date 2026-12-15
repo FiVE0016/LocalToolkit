@@ -409,6 +409,7 @@ internal static unsafe partial class Program
                 var ctor = T("DockManager").GetConstructors(B).Single(c => c.GetParameters()[0].ParameterType == config.GetType());
                 mgr = ctor.Invoke([config, (Action)(() => saves++), logger, dispatcher, null]);
             }
+            TestFrameStats();
             TestRestoreSchedule(dal);
             CreateManager();
             Test();
