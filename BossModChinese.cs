@@ -2,14 +2,13 @@ using System.Collections;
 using System.Reflection;
 using System.Reflection.Emit;
 using System.Text.Json;
-using Dalamud.Plugin;
 using Dalamud.Plugin.Services;
 
 namespace LocalToolkit;
 
 // All hooks are scoped to verified display methods in the currently loaded BossMod.
 // Never intercept global ImGui, rewrite a plugin file, or translate a configuration key.
-internal sealed class BossModChinese : IDisposable
+internal sealed class BossModChinese(Assembly provider, IPluginLog log) : IPluginTranslation
 {
     private const string Owner = "local.localtoolkit.bossmod-chinese";
     private const BindingFlags Members = BindingFlags.Public | BindingFlags.NonPublic |
@@ -24,36 +23,18 @@ internal sealed class BossModChinese : IDisposable
     private static readonly Dictionary<string, string> AlternateKeys = Screens.Values
         .SelectMany(s => s.AlternateHashes ?? [], (s, alias) => (alias, s.Hash))
         .ToDictionary(pair => pair.alias, pair => pair.Hash);
-    private readonly ToolboxPreferences preferences;
-    private readonly IDalamudPluginInterface pi;
-    private readonly IFramework framework;
-    private readonly IPluginLog log;
     private readonly List<TargetHarmonyPatch> patches = [];
-    private readonly Queue<Screen> pending = [];
-    private Assembly? provider;
-    private long nextQuery;
-    private int skipped;
-    private bool disposed;
+    private readonly Queue<Screen> pending = new(Screens.Values);
+    private readonly List<string> skipped = [];
 
-    internal BossModChinese(ToolboxPreferences preferences, IDalamudPluginInterface pi, IFramework framework, IPluginLog log)
+    public bool Pending => pending.Count != 0;
+    public string Status => Pending ? $"正在检查 {Screens.Count - pending.Count}/{Screens.Count}" :
+        $"已启用 {patches.Count}/{Screens.Count} 项" + (skipped.Count == 0 ? "" : $"，跳过 {skipped.Count} 项");
+    public IReadOnlyList<string> Unmatched => skipped;
+
+    public void Refresh()
     {
-        this.preferences = preferences;
-        this.pi = pi;
-        this.framework = framework;
-        this.log = log;
-        framework.Update += Update;
-    }
-
-    internal bool Enabled => preferences.Current.BossModChinese;
-    internal string Status => !Enabled ? "已关闭。" : provider == null ? "等待 BossMod 加载。" :
-        pending.Count > 0 ? "正在加载中文界面…" : skipped > 0
-            ? $"已启用 {patches.Count} 项，另有 {skipped} 项界面接口未匹配，保留原文。"
-            : "中文界面已启用。";
-
-    internal void SetEnabled(bool value)
-    {
-        preferences.Update(c => c.BossModChinese = value);
-        nextQuery = 0;
+        if (Pending) ApplyBatch();
     }
 
     private static T Read<T>(string name)
@@ -61,48 +42,6 @@ internal sealed class BossModChinese : IDisposable
         using var stream = typeof(BossModChinese).Assembly.GetManifestResourceStream($"BossModChinese.{name}.json")
             ?? throw new InvalidDataException(name);
         return JsonSerializer.Deserialize<T>(stream)!;
-    }
-
-    private void Update(IFramework _)
-    {
-        if (disposed) return;
-        try
-        {
-            if (!Enabled)
-            {
-                if (provider != null) Detach();
-                return;
-            }
-            var now = Environment.TickCount64;
-            if (now >= nextQuery || pending.Count != 0)
-            {
-                if (provider != null && !IsCurrent(provider)) Detach();
-                if (provider == null && now >= nextQuery)
-                {
-                    nextQuery = now + 2_000;
-                    var loaded = AppDomain.CurrentDomain.GetAssemblies().FirstOrDefault(IsCurrent);
-                    if (loaded != null) Begin(loaded);
-                }
-                if (pending.Count != 0) ApplyBatch();
-                if (provider != null && pending.Count == 0) nextQuery = now + 2_000;
-            }
-        }
-        catch (Exception error)
-        {
-            Detach();
-            nextQuery = Environment.TickCount64 + 30_000;
-            log.Warning(error, "[BossMod 汉化] 界面暂时保留原文。");
-        }
-    }
-
-    private bool IsCurrent(Assembly assembly) => assembly.GetName().Name == "BossMod" &&
-        pi.GetPlugin(assembly) is { IsLoaded: true, InternalName: "BossMod" };
-
-    private void Begin(Assembly assembly)
-    {
-        provider = assembly;
-        skipped = 0;
-        foreach (var screen in Screens.Values) pending.Enqueue(screen);
     }
 
     private static string ScreenKey(MethodBase method)
@@ -120,12 +59,16 @@ internal sealed class BossModChinese : IDisposable
             var screen = pending.Dequeue();
             try
             {
-                var type = provider!.GetType(screen.Type, true)!;
+                var type = provider.GetType(screen.Type, true)!;
                 IEnumerable<MethodBase> candidates = screen.Method == ".ctor"
                     ? type.GetConstructors(Members).Where(c => !c.IsStatic)
                     : type.GetMethods(Members).Where(m => m.Name == screen.Method && !m.ContainsGenericParameters);
                 var method = candidates.SingleOrDefault(m => ScreenKey(m) == screen.Hash);
-                if (method == null) { ++skipped; continue; }
+                if (method == null)
+                {
+                    skipped.Add($"{screen.Type}.{screen.Method}");
+                    continue;
+                }
                 var callback = screen.Kind switch
                 {
                     "Property" => nameof(TranslateProperty),
@@ -141,13 +84,13 @@ internal sealed class BossModChinese : IDisposable
             }
             catch (Exception error)
             {
-                ++skipped;
+                skipped.Add($"{screen.Type}.{screen.Method}");
                 log.Warning(error.GetBaseException(), "[BossMod 汉化] {Type}.{Method} 保留原文。", screen.Type, screen.Method);
             }
         } while (pending.Count != 0 && Environment.TickCount64 - start < 4);
 
         if (pending.Count == 0)
-            log.Information("[BossMod 汉化] 已加载 {Count} 个界面方法，跳过 {Skipped} 个。", patches.Count, skipped);
+            log.Information("[BossMod 汉化] 已加载 {Count} 个界面方法，跳过 {Skipped} 个。", patches.Count, skipped.Count);
     }
 
     private static string Label(string text) => !string.IsNullOrEmpty(text) && Labels.TryGetValue(text, out var cn) ? cn : text;
@@ -236,9 +179,8 @@ internal sealed class BossModChinese : IDisposable
         return result;
     }
 
-    private void Detach()
+    public void Dispose()
     {
-        provider = null;
         pending.Clear();
         for (var i = patches.Count - 1; i >= 0; --i)
         {
@@ -246,12 +188,5 @@ internal sealed class BossModChinese : IDisposable
             catch (Exception error) { log.Warning(error, "[BossMod 汉化] 无法移除中文界面回调。"); }
         }
         patches.Clear();
-    }
-
-    public void Dispose()
-    {
-        disposed = true;
-        framework.Update -= Update;
-        Detach();
     }
 }

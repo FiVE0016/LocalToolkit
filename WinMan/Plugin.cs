@@ -20,6 +20,7 @@ internal sealed partial class WindowManagerModule
     private readonly Action<InstallerIconRepair>? drawMaintenance;
     private readonly Action? drawCombat;
     private readonly Action? drawItems;
+    private readonly Action? drawTranslations;
     private bool open = true;
     private bool focusRequested;
     private string filter = string.Empty;
@@ -31,7 +32,8 @@ internal sealed partial class WindowManagerModule
 
     public WindowManagerModule(IDalamudPluginInterface pluginInterface, ICommandManager commandManager,
         IPluginLog pluginLog, IFramework pluginFramework, IClientState pluginClientState, IGameInteropProvider interop,
-        Action<InstallerIconRepair>? drawMaintenance = null, Action? drawCombat = null, Action? drawItems = null)
+        Action<InstallerIconRepair>? drawMaintenance = null, Action? drawCombat = null, Action? drawItems = null,
+        Action? drawTranslations = null)
     {
         pi = pluginInterface;
         commands = commandManager;
@@ -40,6 +42,7 @@ internal sealed partial class WindowManagerModule
         this.drawMaintenance = drawMaintenance;
         this.drawCombat = drawCombat;
         this.drawItems = drawItems;
+        this.drawTranslations = drawTranslations;
         configStore = new WindowConfigurationStore(Path.Combine(pi.GetPluginConfigDirectory(), "window-manager.json"), log);
         config = configStore.Load();
         var migrated = WindowConfigurationStore.Normalize(config, out var duplicates);
@@ -176,6 +179,11 @@ internal sealed partial class WindowManagerModule
                 {
                     drawItems();
                     ImGui.EndTabItem();
+                }
+                if (drawTranslations != null && ImGui.BeginTabItem("插件汉化"))
+                {
+                    try { drawTranslations(); }
+                    finally { ImGui.EndTabItem(); }
                 }
                 if (ImGui.BeginTabItem("维护"))
                 {

@@ -16,10 +16,6 @@ var h = ctx.LoadFromAssemblyPath(Path.Combine(sdk, "0Harmony.dll")).GetType("Har
 var kit = new AssemblyLoadContext("TK", true).LoadFromAssemblyPath(args[2]);
 var type = kit.GetType("LocalToolkit.BossModChinese", true)!;
 var log = DispatchProxy.Create(dalamud.GetType("Dalamud.Plugin.Services.IPluginLog", true)!, typeof(Proxy));
-var fx = DispatchProxy.Create(dalamud.GetType("Dalamud.Plugin.Services.IFramework", true)!, typeof(Proxy));
-var prefs = Activator.CreateInstance(kit.GetType("LocalToolkit.ToolboxPreferences", true)!, Inst, null, [null, null], null);
-var ui = Activator.CreateInstance(type, Inst, null, [prefs, null, fx, log], null)!;
-object? Call(string method, params object[] args) => type.GetMethod(method, Inst)!.Invoke(ui, args);
 var failures = 0;
 void Check(bool ok, string label) { Console.WriteLine((ok ? "PASS " : "FAIL ") + label); if (!ok) failures++; }
 var screens = (IDictionary)type.GetField("Screens", Stat)!.GetValue(null)!;
@@ -46,15 +42,31 @@ for (int round = 0; round < 3; round++)
     var status = T("AI.AIWindow").GetMethod("DrawStatus", Inst)!;
     var originalStatus = DisplayStrings(status);
     Check(originalStatus.Contains("Not following") && originalStatus.Contains(" goal zone"), "original AI status");
-    var watch = Stopwatch.StartNew(); Call("Begin", b); long peak = 0;
-    var pending = type.GetField("pending", Inst)!.GetValue(ui)!;
-    while ((int)pending.GetType().GetProperty("Count")!.GetValue(pending)! > 0)
+    var selector = T("Autorotation.UIPresetDatabaseEditor").GetMethod("DrawPresetSelector", Inst)!;
+    var confirm = T("Autorotation.UIPresetDatabaseEditor").GetMethod("DrawPendingSwitch", Inst)!;
+    var target = T("Autorotation.TargetingRenderer").GetMethods(Inst | Stat)
+        .Single(m => m.Name == "DrawValue" && DisplayStrings(m).Contains("Use player's target"));
+    var import = T("Config.MultiImport").GetMethods(Inst | Stat)
+        .Single(m => m.Name == "Draw" && DisplayStrings(m).Contains("Imported "));
+    var beforeEdit = new[] { selector, confirm, target, import }.ToDictionary(m => m, DisplayStrings);
+    var watch = Stopwatch.StartNew();
+    using var ui = (IDisposable)Activator.CreateInstance(type, Inst, null, [b, log], null)!;
+    long peak = 0;
+    while ((bool)type.GetProperty("Pending")!.GetValue(ui)!)
     {
-        var start = watch.ElapsedMilliseconds; Call("ApplyBatch"); peak = Math.Max(peak, watch.ElapsedMilliseconds - start);
+        var start = watch.ElapsedMilliseconds; type.GetMethod("Refresh")!.Invoke(ui, null); peak = Math.Max(peak, watch.ElapsedMilliseconds - start);
     }
     Console.WriteLine("apply " + watch.ElapsedMilliseconds + " ms, max batch " + peak);
     var patches = (IList)type.GetField("patches", Inst)!.GetValue(ui)!;
     Check(patches.Count == screens.Count, "all verified UI targets attached " + patches.Count);
+    var buttons = DisplayStrings(selector);
+    Check(buttons.Contains("复制") && buttons.Count(s => s.StartsWith("默认预设无法删除")) == 1 && !buttons.Contains("Copy"),
+        "copy button and delete warning use different strings");
+    Check(DisplayStrings(confirm).Count(s => s == "尚未保存的改动###Unsaved modifications") == 2,
+        "open and draw use the same confirmation popup ID");
+    Check(DisplayStrings(target).Contains("使用玩家当前目标"), "target radio button");
+    Check(DisplayStrings(import).Contains("已导入 ") && DisplayStrings(import).Contains(" 个技能规划，适用战斗为 "),
+        "plan import notification");
     var localized = DisplayStrings(status);
     Check(localized.Contains("未跟随") && localized.Contains("正在跟随 ") && localized.Contains(" 个目标区域") &&
           localized.Contains("空闲") && !localized.Contains("Not following") && localized.Contains("f0"),
@@ -79,12 +91,12 @@ for (int round = 0; round < 3; round++)
     var orig = b.GetType("BossMod.Autorotation.RotationModuleManager")!.GetMethod("Update", Inst)!;
     var get = h.GetMethod("GetPatchInfo", Stat)!;
     Check(get.Invoke(null, [orig]) == null, "rotation untouched by UI patches");
-    watch.Restart(); Call("Detach"); Console.WriteLine("detach " + watch.ElapsedMilliseconds + " ms");
+    watch.Restart(); ui.Dispose(); Console.WriteLine("detach " + watch.ElapsedMilliseconds + " ms");
     Check(Label() == before && patches.Count == 0, "English after unload");
     Check(DisplayStrings(status).SequenceEqual(originalStatus), "original AI status restored after unload");
+    Check(beforeEdit.All(pair => DisplayStrings(pair.Key).SequenceEqual(pair.Value)), "original editor strings restored after unload");
     sub.Unload();
 }
-((IDisposable)ui).Dispose();
 Console.WriteLine("failures=" + failures);
 return failures;
 public class Proxy : DispatchProxy

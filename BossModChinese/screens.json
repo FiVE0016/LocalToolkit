@@ -116,6 +116,7 @@
     "Hash": "8863A13E6FEE046F01A3AF3BD0714EFF2AEFF02EC06E811A04C5B1E448F35998",
     "Kind": "Literal",
     "Text": {
+      "Unsaved modifications": "尚未保存的改动###Unsaved modifications",
       "Currently opened preset ": "当前预设「",
       " has unsaved modifications.": "」有尚未保存的改动。",
       "To select a new preset, you need to either save or discard them.": "切换预设前，请先保存或放弃这些改动。",
@@ -169,7 +170,9 @@
       "Clear": "清空",
       " selected": " 项已选",
       "Replace existing plans with the same name": "替换已有的同名技能规划",
-      "Import selected plans": "导入所选技能规划"
+      "Import selected plans": "导入所选技能规划",
+      "Imported ": "已导入 ",
+      " plans for encounter ": " 个技能规划，适用战斗为 "
     }
   },
   {
@@ -319,7 +322,8 @@
       "No preset is selected": "尚未选择预设",
       "New": "新建",
       "Current preset is modified, save or discard changes": "当前预设有改动，请先保存或放弃改动",
-      "Copy": "默认预设无法删除。如需隐藏，请前往「设置 → 自动循环」。",
+      "Copy": "复制",
+      "The default preset can't be deleted. If you would like to hide it, you can do so in Settings -> Autorotation.": "默认预设无法删除。如需隐藏，请前往「设置 → 自动循环」。",
       "Delete": "删除",
       "Hold shift to delete": "按住 Shift 点击删除",
       "Export": "导出",
@@ -918,6 +922,7 @@
     "Hash": "9222F7147EB9ADA9B50A3623A409F08AA28B384A33674B67000122597154D7CA",
     "Kind": "Literal",
     "Text": {
+      "Use player's target": "使用玩家当前目标",
       "Automatically pick best target": "自动选择最合适的目标",
       "Make sure player's target is hit": "确保技能命中玩家选中的目标",
       "Do nothing if the player doesn't have a target": "玩家未选中目标时不执行任何操作"

@@ -7,15 +7,16 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>LocalToolkit</AssemblyName>
     <RootNamespace>LocalToolkit</RootNamespace>
-    <Version>1.0.10.18</Version>
-    <AssemblyVersion>1.0.10.18</AssemblyVersion>
-    <FileVersion>1.0.10.18</FileVersion>
+    <Version>1.0.10.19</Version>
+    <AssemblyVersion>1.0.10.19</AssemblyVersion>
+    <FileVersion>1.0.10.19</FileVersion>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
   </PropertyGroup>
   <ItemGroup>
     <Compile Remove="tests/**/*.cs" />
     <EmbeddedResource Include="BossModChinese/*.json" LogicalName="BossModChinese.%(Filename).json" WithCulture="false" />
+    <EmbeddedResource Include="PluginLocalization/*.json" LogicalName="PluginLocalization.%(Filename).json" WithCulture="false" />
     <None Include="LocalToolkit.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

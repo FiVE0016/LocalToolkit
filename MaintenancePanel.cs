@@ -245,17 +245,8 @@ internal static class MaintenancePanel
     }
 
     internal static void DrawMaintenance(RetryModule? retry, IconFixModule? icons, SquadronHide? squadron,
-        InstallerIconRepair installerIcons, IdleKeepAlive? idle, SessionShortcuts? session, BossModChinese? bossChinese)
+        InstallerIconRepair installerIcons, IdleKeepAlive? idle, SessionShortcuts? session)
     {
-        if (bossChinese != null && ImGui.CollapsingHeader("BossMod 中文界面"))
-        {
-            var enabled = bossChinese.Enabled;
-            if (ImGui.Checkbox("汉化 BossMod 的设置和常用界面", ref enabled))
-                bossChinese.SetEnabled(enabled);
-            ImGui.TextWrapped(bossChinese.Status);
-            ImGui.TextWrapped("仅替换显示文字，预设名称、命令和配置保持原样。未收录的文字显示原文。");
-        }
-
         if (ImGui.CollapsingHeader("启动与退出"))
         {
             if (session != null)

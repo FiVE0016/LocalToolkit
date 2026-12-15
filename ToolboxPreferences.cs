@@ -4,7 +4,7 @@ namespace LocalToolkit;
 
 public sealed class Configuration : IPluginConfiguration
 {
-    internal const int CurrentVersion = 15;
+    internal const int CurrentVersion = 16;
 
     public int Version { get; set; } = CurrentVersion;
     public bool AutoHideOrderHotbar { get; set; }
@@ -28,12 +28,18 @@ public sealed class Configuration : IPluginConfiguration
     public bool SkipStartupScreens { get; set; } = true;
     public bool SkipExitCountdown { get; set; } = true;
     public bool BossModChinese { get; set; } = true;
+    public HashSet<string> DisabledTranslations { get; set; } = new(StringComparer.Ordinal);
     public bool ReserveTankInvulnerability { get; set; }
     public bool AutoTankStanceOnDutyEntry { get; set; }
     public bool AutoSprint { get; set; }
     public bool AutoSprintOnlyWhenSheathed { get; set; }
 
-    internal Configuration Copy() => (Configuration)MemberwiseClone();
+    internal Configuration Copy()
+    {
+        var copy = (Configuration)MemberwiseClone();
+        copy.DisabledTranslations = new(DisabledTranslations ?? [], StringComparer.Ordinal);
+        return copy;
+    }
 }
 
 internal sealed class ToolboxPreferences(Configuration? initial, Action<Configuration> save)

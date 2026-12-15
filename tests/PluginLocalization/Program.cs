@@ -1,0 +1,183 @@
+using System.Collections;
+using System.Globalization;
+using System.Reflection;
+using System.Resources;
+using System.Runtime.Loader;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using System.Diagnostics;
+using Flags = System.Reflection.BindingFlags;
+
+const Flags stat = Flags.Public | Flags.NonPublic | Flags.Static;
+const Flags inst = Flags.Public | Flags.NonPublic | Flags.Instance;
+if (args.Length < 3) throw new ArgumentException("Expected <hooks-directory> <LocalToolkit.dll> <supplemented-plugin.dll> [...]");
+// Use Dalamud's assembly loader, without constructing plugins or starting a game session.
+var hooks = Path.GetFullPath(args[0]);
+var kitPath = Path.GetFullPath(args[1]);
+var files = args.Skip(2).Select(Path.GetFullPath).ToArray();
+AssemblyLoadContext.Default.Resolving += (c, n) => File.Exists(Path.Combine(hooks, n.Name + ".dll")) ? c.LoadFromAssemblyPath(Path.Combine(hooks, n.Name + ".dll")) : null;
+var dalamud = AssemblyLoadContext.Default.LoadFromAssemblyPath(Path.Combine(hooks, "Dalamud.dll"));
+var kit = new AssemblyLoadContext("LocalToolkit", true).LoadFromAssemblyPath(kitPath);
+Type T(string n) => kit.GetType("LocalToolkit." + n, true)!;
+var loaderType = dalamud.GetType("Dalamud.Plugin.Internal.Loader.PluginLoader", true)!;
+var local = dalamud.GetType("Dalamud.Plugin.Internal.Types.LocalPlugin", true)!;
+var factory = loaderType.GetMethod("CreateFromAssemblyFile", stat)!;
+var configure = local.GetMethod("SetupLoaderConfig", stat)!.CreateDelegate(factory.GetParameters()[1].ParameterType);
+Console.WriteLine($"DLL {kit.GetName().Version} .NET {Environment.Version} Dalamud {dalamud.GetName().Version}");
+object Mock(string name, Func<MethodInfo, object?[], object?> call)
+{
+    var proxy = DispatchProxy.Create(dalamud.GetType("Dalamud.Plugin." + name, true)!, typeof(Stub));
+    ((Stub)proxy).Call = call;
+    return proxy;
+}
+void Ensure(bool value, string desc) { if (!value) throw new InvalidOperationException(desc); }
+var warnings = 0;
+var log = Mock("Services.IPluginLog", (m, a) =>
+{
+    if (m.Name is "Warning" or "Error") warnings++;
+    Console.WriteLine(m.Name + " " + string.Join(" ", a.SelectMany(v => v is object?[] arr ? arr : new object?[] { v })));
+    return null;
+});
+var fx = Mock("Services.IFramework", (_, _) => null);
+var owned = new Dictionary<Assembly, object>();
+var pi = Mock("IDalamudPluginInterface", (m, a) => m.Name == "GetPlugin" && a[0] is Assembly asm ? owned.GetValueOrDefault(asm) : null);
+var config = T("Configuration");
+var legacy = Activator.CreateInstance(config)!;
+var version = config.GetProperty("Version")!;
+var boss = config.GetProperty("BossModChinese")!;
+version.SetValue(legacy, 15);
+boss.SetValue(legacy, false);
+object? saved = null;
+var pref = Activator.CreateInstance(T("ToolboxPreferences"), inst, null, [legacy, new Action<object>(v => saved = v)], null)!;
+var mgrType = T("PluginTranslationManager");
+var update = mgrType.GetMethod("Update", inst)!;
+var next = mgrType.GetField("nextCheck", inst)!;
+var toggle = mgrType.GetMethod("SetEnabled", inst)!;
+var sw = Stopwatch.StartNew();
+static string Fields(string text) => string.Join("|", Regex.Matches(text, @"\{\d+[^}]*\}").Select(m => m.Value).Order());
+for (int round = 0; round < 2; round++)
+{
+    using var mgr = (IDisposable)Activator.CreateInstance(mgrType, inst, null, [pref, pi, fx, log], null)!;
+    object? Field(object o, string name) => o.GetType().GetField(name, inst)!.GetValue(o);
+    var entries = ((IEnumerable)Field(mgr, "entries")!).Cast<object>().ToDictionary(o => (string)Field(o, "Id")!);
+    void Tick() { next.SetValue(mgr, 0L); update.Invoke(mgr, [fx]); }
+    foreach (var e in entries.Values.Where(o => Field(o, "Category")!.ToString() is "Native" or "Reserved"))
+        Ensure(Field(e, "Attach") == null, "Unexpected adapter: " + Field(e, "Id"));
+    Ensure(!(bool)mgrType.GetMethod("Enabled", inst)!.Invoke(mgr, [entries["BossMod"]])!, "BossMod setting lost");
+    var checks = new List<(string Id, Action<bool> Check)>();
+    var languages = new List<Action<bool>>();
+    int total = 0;
+    void CheckAll(bool enabled) { foreach (var row in checks) row.Check(enabled); }
+    var loaders = new List<IDisposable>();
+    var providers = new List<Assembly>();
+    foreach (var file in files)
+    {
+        var loader = (IDisposable)factory.Invoke(null, [file, configure])!;
+        loaders.Add(loader);
+        var plugin = (Assembly)loaderType.GetMethod("LoadDefaultAssembly")!.Invoke(loader, null)!;
+        providers.Add(plugin);
+        var id = plugin.GetName().Name!;
+        var context = AssemblyLoadContext.GetLoadContext(plugin)!;
+        owned.Add(plugin, Mock("IExposedPlugin", (m, _) => m.Name switch { "get_IsLoaded" => true, "get_InternalName" => id, _ => null }));
+        using var json = kit.GetManifestResourceStream("PluginLocalization." + id + ".json")!;
+        if (id == "Questionable")
+        {
+            var dict = JsonSerializer.Deserialize<Dictionary<string, string>>(json)!;
+            var lang = context.LoadFromAssemblyName(plugin.GetReferencedAssemblies().Single(n => n.Name == "I18N.DotNet"));
+            var localizer = lang.GetType("I18N.DotNet.GlobalLocalizer", true)!.GetProperty("Localizer")!.GetValue(null)!;
+            var load = localizer.GetType().GetMethod("LoadXML", [typeof(string), typeof(string)])!;
+            var xml = Path.Combine(Path.GetDirectoryName(file)!, "Resources", "I18N.xml");
+            load.Invoke(localizer, [xml, "zh-cn"]);
+            var localize = plugin.GetType("Questionable.Utils.LocalizeShortcut", true)!.GetMethod("_L", stat)!;
+            var plain = lang.GetType("I18N.DotNet.PlainString", true)!;
+            total += dict.Count;
+            languages.Add(chinese => load.Invoke(localizer, [xml, chinese ? "zh-cn" : "en"]));
+            checks.Add((id, on =>
+            {
+                foreach (var (key, val) in dict)
+                {
+                    Ensure(Fields(key) == Fields(val), "Format " + key);
+                    var str = (string)localize.Invoke(null, [Activator.CreateInstance(plain, key)])!;
+                    Ensure(str == (on ? val : key), "QST " + key + " got " + str);
+                }
+            }
+            ));
+            continue;
+        }
+        var data = JsonSerializer.Deserialize<Dictionary<string, Dictionary<string, string[]>>>(json)!;
+        var zh = CultureInfo.GetCultureInfo(id == "WrathCombo" ? "zh-Hans" : "zh");
+        foreach (var (group, pairs) in data)
+        {
+            var cls = plugin.GetType(group, true)!;
+            var prop = cls.GetProperty("ResourceManager", stat)!;
+            cls.GetProperty("Culture", stat)!.SetValue(null, zh);
+            var old = (ResourceManager)prop.GetValue(null)!;
+            total += pairs.Count;
+            var neutral = old.GetResourceSet(CultureInfo.InvariantCulture, true, true)!;
+            var retained = neutral.Cast<DictionaryEntry>().Select(d => (string)d.Key).Where(k => !pairs.ContainsKey(k)).ToDictionary(k => k, k => old.GetString(k, zh));
+            foreach (var (key, pair) in pairs)
+            {
+                Ensure(pair.Length == 2 && !string.IsNullOrWhiteSpace(pair[1]) && old.GetString(key, CultureInfo.InvariantCulture) == pair[0], "Original " + key);
+                Ensure(Fields(pair[0]) == Fields(pair[1]), "Fields " + key);
+            }
+            checks.Add((id, on =>
+            {
+                var current = (ResourceManager)prop.GetValue(null)!;
+                Ensure(ReferenceEquals(old, current) != on, "Owner " + group);
+                foreach (var (key, pair) in pairs)
+                {
+                    var value = current.GetString(key, zh);
+                    Ensure(value == (on ? pair[1] : old.GetString(key, zh)), "Localized " + key + " got " + value);
+                    foreach (var language in new[] { "en", "ja", "zh-Hant", "zh-TW" })
+                    {
+                        var culture = CultureInfo.GetCultureInfo(language);
+                        Ensure(current.GetString(key, culture) == old.GetString(key, culture), "Non-zh " + key);
+                    }
+                    if (cls.GetProperty(key, stat) is { PropertyType: var t } getter && t == typeof(string))
+                        Ensure((string?)getter.GetValue(null) == value, "Getter " + key);
+                }
+                Ensure(retained.All(p => current.GetString(p.Key, zh) == p.Value), "Native " + group);
+            }
+            ));
+        }
+    }
+    CheckAll(false);
+    sw.Restart(); Tick(); Console.WriteLine("First scan " + sw.ElapsedMilliseconds + " ms");
+    CheckAll(true);
+    foreach (var change in languages) change(false);
+    Tick();
+    foreach (var row in checks) row.Check(row.Id != "Questionable");
+    foreach (var change in languages) change(true);
+    Tick();
+    CheckAll(true);
+    foreach (var entry in entries.Values) if (Field(entry, "Translation") != null) entry.GetType().GetField("Recheck", inst)!.SetValue(entry, true);
+    Tick();
+    CheckAll(true);
+    var disabled = new HashSet<string>();
+    foreach (var name in providers.Select(p => p.GetName().Name!))
+    {
+        toggle.Invoke(mgr, [entries[name], false]);
+        Tick();
+        Ensure(Field(entries[name], "Translation") == null, "enabled after disabling " + name);
+        disabled.Add(name);
+        foreach (var row in checks) row.Check(!disabled.Contains(row.Id));
+        Ensure(((HashSet<string>)config.GetProperty("DisabledTranslations")!.GetValue(saved)!).SetEquals(disabled), "independent switches");
+        Ensure((int)version.GetValue(saved)! >= 16 && !(bool)boss.GetValue(saved)! && (int)version.GetValue(legacy)! == 15, "legacy settings");
+    }
+    CheckAll(false);
+    foreach (var name in providers.Select(p => p.GetName().Name!)) toggle.Invoke(mgr, [entries[name], true]);
+    Tick();
+    CheckAll(true);
+    owned.Clear();
+    if (round == 0) Tick();
+    else mgr.Dispose();
+    CheckAll(false);
+    foreach (var loader in loaders) loader.Dispose();
+    Ensure(warnings == 0, "Unexpected warning");
+    Console.WriteLine($"PASS round {round + 1}: {total} entries, {checks.Count} groups, original languages, independent switches, legacy settings, recheck, restore");
+}
+public class Stub : DispatchProxy
+{
+    public Func<MethodInfo, object?[], object?> Call = null!;
+    protected override object? Invoke(MethodInfo? m, object?[]? args) => Call(m!, args ?? []);
+}

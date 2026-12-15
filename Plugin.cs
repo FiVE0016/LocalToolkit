@@ -24,7 +24,7 @@ public sealed class Plugin : IDalamudPlugin
     private readonly AutoPotionModule? autoPotion;
     private readonly IdleKeepAlive? idleKeepAlive;
     private readonly SessionShortcuts? session;
-    private readonly BossModChinese? bossChinese;
+    private readonly PluginTranslationManager? translations;
     private readonly PlayerUtilityModule? playerUtility;
     private readonly SheathedAutomationModule? sheathedAutomation;
     private readonly MovementCastModule? movementCast;
@@ -40,8 +40,8 @@ public sealed class Plugin : IDalamudPlugin
     {
         this.commands = commands;
         var preferences = new ToolboxPreferences(LoadPreferences(pi, log), pi.SavePluginConfig);
-        try { bossChinese = new BossModChinese(preferences, pi, framework, log); }
-        catch (Exception error) { log.Warning(error, "BossMod 中文界面未加载。"); }
+        try { translations = new PluginTranslationManager(preferences, pi, framework, log); }
+        catch (Exception error) { log.Warning(error, "插件汉化管理器未加载。"); }
         try
         {
             session = new SessionShortcuts(preferences, pi.Reason, framework, clientState, condition, gameGui, lifecycle, data, keys, log);
@@ -224,10 +224,15 @@ public sealed class Plugin : IDalamudPlugin
         try
         {
             windowManager = new WindowManagerModule(pi, commands, log, framework, clientState, interop,
-                installerIcons => MaintenancePanel.DrawMaintenance(retry, iconFix, squadron, installerIcons, idleKeepAlive, session, bossChinese),
+                installerIcons => MaintenancePanel.DrawMaintenance(retry, iconFix, squadron, installerIcons, idleKeepAlive, session),
                 () => MaintenancePanel.DrawCombat(targetPriority, sheathedAutomation, incomingAutoTarget, movementCast, wrathTankTarget,
                     playerUtility),
-                () => MaintenancePanel.DrawItems(autoPotion, glamourOutfits, cabinetAutoStore));
+                () => MaintenancePanel.DrawItems(autoPotion, glamourOutfits, cabinetAutoStore),
+                () =>
+                {
+                    if (translations != null) translations.Draw();
+                    else Dalamud.Bindings.ImGui.ImGui.TextWrapped("插件汉化未加载，请查看卫月日志。");
+                });
         }
         catch (Exception ex)
         {
@@ -253,7 +258,7 @@ public sealed class Plugin : IDalamudPlugin
 
     public void Dispose()
     {
-        bossChinese?.Dispose();
+        translations?.Dispose();
         session?.Dispose();
         if (ppmonCommand)
             commands.RemoveHandler("/ppmon");

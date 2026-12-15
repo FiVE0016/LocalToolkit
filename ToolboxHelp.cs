@@ -116,6 +116,7 @@ internal static class ToolboxHelp
             WindowHelpTopics.MonitorRefresh,
             WindowHelpTopics.ResizeTrace,
         ]),
+        ("插件汉化", [MaintenanceHelpTopics.Translations]),
         ("插件仓库",
         [
             MaintenanceHelpTopics.RepoRetry,

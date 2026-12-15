@@ -9,10 +9,15 @@ $plugins = Join-Path $launcher 'installedPlugins'
 $boss = Join-Path $plugins 'BossMod\7.5.8.25'
 $wrath = Join-Path $plugins 'WrathCombo\1.0.4.29'
 $duty = Join-Path $plugins 'AutoDuty\0.0.0.403'
+$qst = Join-Path $plugins 'Questionable\15.756.3.64'
+$autoHook = Join-Path $plugins 'AutoHook\6.1.1.6'
+$panel = Join-Path $plugins 'CharacterPanelRefined\1.8.6.1'
 $env:DALAMUD_HOME = $hooks
 dotnet build .\LocalToolkit.csproj -c Release
+$kit = Resolve-Path .\bin\Release\win-x64\LocalToolkit.dll
 dotnet run --project .\tests\Compatibility -c Release -- $hooks "$boss\BossMod.dll" "$wrath\WrathCombo.dll" "$duty\AutoDuty.dll"
-dotnet run --project .\tests\BossModChinese -c Release -- $hooks $boss .\bin\Release\win-x64\LocalToolkit.dll
+dotnet run --project .\tests\BossModChinese -c Release -- $hooks $boss $kit
+dotnet run --project .\tests\PluginLocalization -c Release -- $hooks $kit "$wrath\WrathCombo.dll" "$qst\Questionable.dll" "$autoHook\AutoHook.dll" "$panel\CharacterPanelRefined.dll"
 ```
 
 ## 战斗协作
@@ -21,9 +26,21 @@ dotnet run --project .\tests\BossModChinese -c Release -- $hooks $boss .\bin\Rel
 
 对需要读写插件内部的功能，已测版本保留原验证路径。新版本分功能比较需要的方法及其参数、局部变量、分支、异常处理、常量、被引用成员。比较会忽略程序集编译标识和元数据行号。只读接口和公开配置还会单独检查字段、类型和枚举。报告中的 NEW 表示方法有差异，ERROR 表示无法完成检查。不要直接把输出复制进 VerifiedPluginMethods.cs，先复核变化影响和联动测试。方法指纹无法覆盖间接调用的所有行为。
 
-## BossMod 中文界面
+## 插件汉化
 
-在工具箱的「维护 → BossMod 中文界面」控制。翻译文件随工具箱打包。labels.json 用于设置、说明和分类，options.json 用于循环选项，screens.json 按方法限制固定文字的替换范围。英文命令、配置键、用户预设及内部页签选择保持原样。未匹配的方法保留英文。
+输入 `/windowfix` 打开「插件汉化」。BossMod 沿用旧开关。各项简中补译默认开启，原插件使用其他语言时保留原文。关闭某个开关只撤销该项补译。插件重载后，管理器会识别新实例并重新检查。若窗口缓存了旧文字，可以重新打开窗口或重载该插件。
+
+离线检查使用卫月的程序集加载器和模拟的插件状态。测试逐项核对英文原文、简中补译、格式参数和其他语言，验证独立开关、旧设置、重新检查、卸载和第二轮加载。原插件更新后若已自行提供译文，测试会提示差异，应复核后移除过时词条。游戏内仍需结合卫月日志中的「插件汉化」和「BossMod 汉化」确认实际加载情况。
+
+### 添加适配
+
+在 `PluginLocalization/PluginTranslationManager.cs` 中按插件内部名称登记。原生中文和预留接口只登记名称，没有加载回调。接入插件时为该项提供实现 `IPluginTranslation` 的适配器，仅处理当前实例，卸载时只撤销自己的改动。
+
+标准语言资源可复用 `ResourceTranslation`，在 `PluginLocalization/插件内部名称.json` 中按资源类全名和键保存英文原文与简中译文。资源结构或原文变化时保留原文，已有中文优先。QST 的词典使用英文原文作键，只在已验证的独立语言组件中补充缺失项。加入新资源前核对格式参数、命令、控件标识和配置键，再用目标插件的实际文件测试。
+
+### BossMod 中文界面
+
+翻译文件随工具箱打包。labels.json 用于设置、说明和分类，options.json 用于循环选项，screens.json 按方法限制固定文字的替换范围。英文命令、配置键、用户预设及内部页签选择保持原样。未匹配的方法保留英文。
 
 测试会在三个独立的 BossMod 加载环境中检查标签读取、跟随状态文字、选项显示、配置字段、页签选择及卸载恢复。测试不绘制实际界面。卫月日志中的「BossMod 汉化」记录本次安装和跳过的界面方法数。
 

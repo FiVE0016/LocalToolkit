@@ -2,6 +2,17 @@ namespace LocalToolkit;
 
 internal static class MaintenanceHelpTopics
 {
+    internal static readonly HelpTopic Translations = new(
+        "插件汉化",
+        "单独管理 BossMod 中文界面，并给已经使用简体中文的插件补充遗漏文字。",
+        [
+            "输入 /windowfix，打开「插件汉化」。在插件名称上悬停可查看已接入的版本。",
+            "勾选需要的中文界面或补译。关闭后恢复原插件提供的文字，已打开的窗口可能需要重新打开。",
+            "插件更新后工具箱会自动检查。也可以点击「重新检查兼容性」，展开未匹配项目查看保留原文的内容。",
+        ],
+        Scope: "目标插件加载后生效。「原生中文」和「预留接口」仅作说明。界面方法和补译条数只统计已收录的内容。",
+        Commands: ["/windowfix"]);
+
     internal static readonly HelpTopic IconsAuto = new(
         "自动补齐缺失图标",
         "偶尔有已安装插件在卫月安装器里显示空白图标。开启后，工具箱会定期查找缺失图标并尝试补齐。",
