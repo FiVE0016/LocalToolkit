@@ -38,9 +38,9 @@ public sealed unsafe class MonitorModule : IDisposable
     private readonly ICallGateSubscriber<bool> vnavRunning;
     private readonly ICallGateSubscriber<List<Vector3>> vnavWaypoints;
     private readonly ICallGateSubscriber<uint[]?> wrathHint;
-    private readonly string filePath;
+    private readonly TargetAliases aliases = new();
     private readonly MonitorLogWriter writer;
-    private volatile bool enabled = true;
+    private volatile bool enabled;
     private volatile bool disposed;
     private Task<bool>? pendingClear;
     private long eventsAtClear;
@@ -70,14 +70,14 @@ public sealed unsafe class MonitorModule : IDisposable
         this.framework = framework;
         this.condition = condition;
 
-        filePath = Path.Combine(pi.GetPluginConfigDirectory(), "events.csv");
+        var filePath = Path.Combine(pi.GetPluginConfigDirectory(), "events.csv");
         vnavRunning = pi.GetIpcSubscriber<bool>("vnavmesh.Path.IsRunning");
         vnavWaypoints = pi.GetIpcSubscriber<List<Vector3>>("vnavmesh.Path.ListWaypoints");
         wrathHint = pi.GetIpcSubscriber<uint[]?>("WrathCombo.GetUpcomingPositionalHint");
         writer = new MonitorLogWriter(filePath, Header, ex =>
         {
             if (!disposed)
-                log.Warning(ex, "LocalToolkit: 写入 events.csv 失败");
+                log.Warning("LocalToolkit: 写入 events.csv 失败，{Error}", DiagnosticPrivacy.Error(ex));
         });
 
         try
@@ -172,7 +172,7 @@ public sealed unsafe class MonitorModule : IDisposable
             Now(), "MOVE", "", "", zone, Number(deg, "F1"), Number(dist), "", "",
             Number(playerPosition.X), Number(playerPosition.Y), Number(playerPosition.Z),
             Number(targetPosition?.X), Number(targetPosition?.Y), Number(targetPosition?.Z),
-            casting.ToString(), running.ToString(), waypoints.ToString(), target?.GameObjectId.ToString() ?? "0", "",
+            casting.ToString(), running.ToString(), waypoints.ToString(), aliases.For(target?.GameObjectId ?? 0), "",
         }));
     }
 
@@ -256,7 +256,7 @@ public sealed unsafe class MonitorModule : IDisposable
                 marker.Value.ToString(), success ? "1" : "0",
                 Number(playerPosition.X), Number(playerPosition.Y), Number(playerPosition.Z),
                 Number(targetPosition?.X), Number(targetPosition?.Y), Number(targetPosition?.Z),
-                "", "", "", targetId.ToString(), hint,
+                "", "", "", aliases.For(targetId), hint,
             }));
             if (queued)
             {
@@ -335,7 +335,7 @@ public sealed unsafe class MonitorModule : IDisposable
                     chat.PrintError("LocalToolkit: 日志队列繁忙，请稍后重试");
                 break;
             default:
-                chat.Print($"LocalToolkit: enabled={enabled}, hook={hook != null}, events={Interlocked.Read(ref events)}, dropped={writer.DroppedRows}, last={lastEvent}, file={filePath}");
+                chat.Print($"LocalToolkit: enabled={enabled}, hook={hook != null}, events={Interlocked.Read(ref events)}, dropped={writer.DroppedRows}, last={lastEvent}, file=LocalToolkit/events.csv");
                 break;
         }
     }

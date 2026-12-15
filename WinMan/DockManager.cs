@@ -39,6 +39,7 @@ internal sealed unsafe partial class DockManager
     private DateTime nextStartupReport;
     private List<ManagedMember> startupMembers = new();
     private readonly StartupTrace startupTrace;
+    internal WindowDiagnosticIds DiagnosticIds { get; } = new();
 
     /// <summary>组合整体允许的最小宽度。和拖右下角时的下限共用同一个数值。</summary>
     private const float MinGroupWidth = ResizeAbsorb.MinWidth;
@@ -54,7 +55,7 @@ internal sealed unsafe partial class DockManager
     private const string AiWindowId = "###AI debug window";
     private long nextAiTitleRead;
     private (string? Title, bool? Running) aiTitle;
-    private (string NativeTitle, string? ManagedTitle, bool? Running, string Caption)? lastAiTitleDiagnostic;
+    private (bool Found, bool Same, bool? Running)? lastAiTitleDiagnostic;
     /// <summary>成员最小尺寸撑大组合的上次日志时间，限流用。</summary>
     private DateTime lastGrowLog;
     /// <summary>
@@ -113,8 +114,8 @@ internal sealed unsafe partial class DockManager
         afterCallback = AfterFrame;
         endCallback = EndFrame;
         statsCallback = AfterEndFrame;
-        resizeTrace = new ResizeTrace(diagnosticsDirectory, log);
-        startupTrace = new StartupTrace(log);
+        resizeTrace = new ResizeTrace(diagnosticsDirectory, log, DiagnosticIds);
+        startupTrace = new StartupTrace(log, DiagnosticIds);
         // 时间轴从「插件构造」算起，日志里那一句「距插件构造 N 毫秒」用的就是它。
         startupBeginAt = DateTime.UtcNow;
         startupDeadline = startupBeginAt.AddSeconds(8);
@@ -203,7 +204,7 @@ internal sealed unsafe partial class DockManager
         if (group.SelectedMemberId == member.WindowId)
             group.SelectedMemberId = group.Members.Count > 0 ? group.Members[0].WindowId : 0;
         save();
-        log.Information("[窗口管理] 已把「{Title}」移出组合「{Group}」。", MemberTitle(member), group.Title);
+        log.Information("[窗口管理] 已把 {Member} 移出 {Group}。", DiagnosticIds.LabelFor(member), DiagnosticIds.LabelFor(group));
     }
     public void RestoreAll() => actions.Enqueue(() => RequestGroupClose(null));
 
@@ -283,7 +284,7 @@ internal sealed unsafe partial class DockManager
         ImGuiP.DockBuilderRemoveNode(group.DockId);
         foreach (var member in group.Members) member.Attached = false;
         group.Initialized = false;
-        log.Debug("按当前成员顺序重新停靠：{Title}", group.Title);
+        log.Debug("按当前成员顺序重新停靠：{Group}", DiagnosticIds.LabelFor(group));
     }
 
     private static void SortAlphabetically(ManagedGroup group)
@@ -337,7 +338,7 @@ internal sealed unsafe partial class DockManager
         if (ImGui.IsMouseDown(ImGuiMouseButton.Left))
         {
             group.ManualOrder = true;
-            log.Debug("选项卡顺序已按手动拖动更新：{Title}", group.Title);
+            log.Debug("选项卡顺序已按手动拖动更新：{Group}", DiagnosticIds.LabelFor(group));
         }
         save();
     }
@@ -393,7 +394,7 @@ internal sealed unsafe partial class DockManager
             tabs[i] = tabs[from];
             tabs[from] = temp;
         }
-        log.Debug("已按成员顺序整理选项卡栏：{Title}", group.Title);
+        log.Debug("已按成员顺序整理选项卡栏：{Group}", DiagnosticIds.LabelFor(group));
     }
 
     /// <summary>清掉手动顺序，按字母重排并重新停靠。</summary>
@@ -408,7 +409,7 @@ internal sealed unsafe partial class DockManager
         ImGuiP.DockBuilderRemoveNode(group.DockId);
         foreach (var member in group.Members) member.Attached = false;
         group.Initialized = false;
-        log.Debug("已恢复默认排序，下一帧重新停靠：{Title}", group.Title);
+        log.Debug("已恢复默认排序，下一帧重新停靠：{Group}", DiagnosticIds.LabelFor(group));
     }
 
     private void BeforeFrame(ImGuiContext* context, ImGuiContextHook* hook)
@@ -821,7 +822,7 @@ internal sealed unsafe partial class DockManager
                     TabDragController.MoveItem(group.Members, memberIndexes[from], memberIndexes[to]);
                     group.ManualOrder = true;
                     save();
-                    log.Information("选项卡拖动：{From} → {To}，已按手动顺序保存：{Title}", from, to, group.Title);
+                    log.Information("选项卡拖动：{From} → {To}，已按手动顺序保存：{Group}", from, to, DiagnosticIds.LabelFor(group));
                 }
             }
 
@@ -1060,15 +1061,15 @@ internal sealed unsafe partial class DockManager
                             if (DateTime.UtcNow - lastGrowLog > TimeSpan.FromSeconds(30))
                             {
                                 lastGrowLog = DateTime.UtcNow;
-                                log.Information("[窗口守卫] 选中成员「{Title}」的最小尺寸（实际 {W:F0}×{H:F0}）大于组合内容区（{CW:F0}×{CH:F0}），组合放大到 {GW:F0}×{GH:F0}。",
-                                    MemberTitle(member), actualNow.X, actualNow.Y, target.X, target.Y, grown.Width, grown.Height);
+                                log.Information("[窗口守卫] 选中 {Member} 的最小尺寸（实际 {W:F0}×{H:F0}）大于组合内容区（{CW:F0}×{CH:F0}），组合放大到 {GW:F0}×{GH:F0}。",
+                                    DiagnosticIds.LabelFor(member), actualNow.X, actualNow.Y, target.X, target.Y, grown.Width, grown.Height);
                             }
                         }
                         else if (DateTime.UtcNow - lastGrowLog > TimeSpan.FromSeconds(60))
                         {
                             lastGrowLog = DateTime.UtcNow;
-                            log.Warning("[窗口守卫] 选中成员「{Title}」的最小尺寸（实际 {W:F0}×{H:F0}）超过当前工作区，组合保持现状，成员内容将滚动。",
-                                MemberTitle(member), actualNow.X, actualNow.Y);
+                            log.Warning("[窗口守卫] 选中 {Member} 的最小尺寸（实际 {W:F0}×{H:F0}）超过当前工作区，组合保持现状，成员内容将滚动。",
+                                DiagnosticIds.LabelFor(member), actualNow.X, actualNow.Y);
                         }
                     }
                 }
@@ -1112,8 +1113,8 @@ internal sealed unsafe partial class DockManager
                 && mouse.Y >= bottom - 24f && mouse.Y <= bottom + 12f;
             if (!inGrip) return false;
             memberResizeWindowId = member.WindowId;
-            log.Information("开始拖动成员窗口右下角：{Title}（组合 {W}×{H}，窗口 {WW}×{WH}）",
-                MemberTitle(member), group.Bounds.Width, group.Bounds.Height, pressed.X, pressed.Y);
+            log.Information("开始拖动成员窗口右下角：{Member}（组合 {W}×{H}，窗口 {WW}×{WH}）",
+                DiagnosticIds.LabelFor(member), group.Bounds.Width, group.Bounds.Height, pressed.X, pressed.Y);
         }
 
         var current = window.SizeFull;
@@ -1143,22 +1144,23 @@ internal sealed unsafe partial class DockManager
     {
         if (startupMembers.Count == 0) return true;
         if (DateTime.UtcNow >= startupDeadline) return true;
-        List<string>? waiting = null;
+        var waiting = 0;
         var frame = ImGui.GetFrameCount();
         foreach (var member in startupMembers)
         {
             var window = ResolveWindow(member);
             if (WasRecentlyRendered(window, frame))
                 memberDataChanged |= member.ObserveRender(true, frame, ImGui.GetTime());
-            if (!member.HasRendered) (waiting ??= []).Add(MemberTitle(member));
+            if (!member.HasRendered) waiting++;
         }
-        if (waiting == null) return true;
+        if (waiting == 0) return true;
         // 诊断：每 500 毫秒说一次「还在等谁」，否则日志里只有最后那句「一次性显示」，看不出卡在哪。
         if (DateTime.UtcNow >= nextStartupReport)
         {
             nextStartupReport = DateTime.UtcNow.AddMilliseconds(500);
-            log.Information("[启动诊断] ③还在等 {Count}/{Total} 个窗口就绪：{Names}（距插件构造 {Ms} 毫秒）",
-                waiting.Count, startupMembers.Count, string.Join("、", waiting), startupTrace.ElapsedMs);
+            var labels = startupMembers.Where(member => !member.HasRendered).Select(member => DiagnosticIds.LabelFor(member));
+            log.Information("[启动诊断] ③还在等 {Count}/{Total} 个窗口就绪：{Members}（距插件构造 {Ms} 毫秒）",
+                waiting, startupMembers.Count, string.Join("、", labels), startupTrace.ElapsedMs);
         }
         return false;
     }
@@ -1197,13 +1199,13 @@ internal sealed unsafe partial class DockManager
         var caption = managedTitle is not null
             ? managedTitle[..^AiWindowId.Length].Trim()
             : running switch { true => "AI: 开", false => "AI: 关", null => fallback };
-        var diagnostic = (nativeTitle, managedTitle, running, caption);
+        var diagnostic = (Found: managedTitle is not null, Same: string.Equals(nativeTitle, managedTitle, StringComparison.Ordinal), Running: running);
         if (lastAiTitleDiagnostic is not { } previous || previous != diagnostic)
         {
             lastAiTitleDiagnostic = diagnostic;
             var behaviour = running switch { true => "有", false => "无", null => "未知" };
-            log.Information("[AI标题诊断] 原生「{Native}」；托管「{Managed}」；Beh={Behaviour}；标签「{Caption}」",
-                nativeTitle, managedTitle ?? "未知", behaviour, caption);
+            log.Information("[AI标题诊断] 找到托管标题={Found}，与原生标题一致={Same}，Beh={Behaviour}",
+                diagnostic.Found, diagnostic.Same, behaviour);
         }
 
         return caption;
@@ -1278,7 +1280,7 @@ internal sealed unsafe partial class DockManager
     {
         if (member.MissingLogged) return;
         member.MissingLogged = true;
-        log.Warning("找不到成员窗口「{Title}」，它可能以新标题重开，暂时不受组合管理。", MemberTitle(member));
+        log.Warning("找不到 {Member}，它可能以新标题重开，暂时不受组合管理。", DiagnosticIds.LabelFor(member));
     }
 
     private void SetWindowModeNow(ManagedGroup group, GroupWindowMode mode)
@@ -1448,7 +1450,7 @@ internal sealed unsafe partial class DockManager
         if (target == null) config.Groups.Add(group);
         group.PendingCollapse = false;
         save();
-        log.Information("创建窗口组合 {Title}，收纳 {Count} 个窗口。", group.Title, group.Members.Count);
+        log.Information("创建窗口组合 {Group}，收纳 {Count} 个窗口。", DiagnosticIds.LabelFor(group), group.Members.Count);
     }
 
     private void AttachPending(ManagedGroup group)
@@ -1536,8 +1538,8 @@ internal sealed unsafe partial class DockManager
 
     private void Fail(Exception ex)
     {
-        Error = "窗口管理已停止：" + ex.Message;
-        log.Error(ex, "多屏窗口管理回调停止，正在恢复组合。");
+        Error = "窗口管理已停止，" + DiagnosticPrivacy.Error(ex);
+        log.Error("多屏窗口管理回调停止，正在恢复组合。错误类型 {ErrorType}", ex.GetBaseException().GetType().Name);
         try
         {
             windowClose?.Dispose();
@@ -1545,7 +1547,7 @@ internal sealed unsafe partial class DockManager
             RestoreIo();
             resizeTrace.Dispose();
         }
-        catch (Exception cleanup) { log.Error(cleanup, "恢复窗口组合失败，请停用插件并重新打开相关窗口。"); }
+        catch (Exception cleanup) { log.Error("恢复窗口组合失败，请停用插件并重新打开相关窗口。错误类型 {ErrorType}", cleanup.GetBaseException().GetType().Name); }
     }
 
     public void Dispose()
@@ -1576,9 +1578,9 @@ internal sealed unsafe partial class DockManager
                 }
                 else save();
             }
-            catch (Exception ex) { log.Error(ex, "多屏窗口管理卸载恢复失败。"); }
+            catch (Exception ex) { log.Error("多屏窗口管理卸载恢复失败，错误类型 {ErrorType}", ex.GetBaseException().GetType().Name); }
             GC.KeepAlive(beforeCallback); GC.KeepAlive(afterCallback); GC.KeepAlive(endCallback);
             GC.KeepAlive(statsCallback);
-        }).ContinueWith(task => { if (task.IsFaulted) log.Error(task.Exception!, "多屏窗口管理清理任务失败。"); }, TaskScheduler.Default);
+        }).ContinueWith(task => { if (task.IsFaulted) log.Error("多屏窗口管理清理任务失败，错误类型 {ErrorType}", task.Exception!.GetBaseException().GetType().Name); }, TaskScheduler.Default);
     }
 }

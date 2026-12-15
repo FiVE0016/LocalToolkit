@@ -25,6 +25,7 @@ namespace LocalToolkit.WinMan;
 internal sealed unsafe class StartupTrace
 {
     private readonly IPluginLog log;
+    private readonly WindowDiagnosticIds ids;
     private readonly Stopwatch clock = Stopwatch.StartNew();
     private readonly Dictionary<object, Entry> entries = new();
     private bool headerLogged;
@@ -34,12 +35,16 @@ internal sealed unsafe class StartupTrace
 
     private sealed class Entry
     {
-        public string Title = string.Empty;
+        public required string Label;
         public long ExistsMs = -1;
         public long VisibleMs = -1;
     }
 
-    public StartupTrace(IPluginLog pluginLog) => log = pluginLog;
+    public StartupTrace(IPluginLog pluginLog, WindowDiagnosticIds ids)
+    {
+        log = pluginLog;
+        this.ids = ids;
+    }
 
     /// <summary>距本插件构造过去了多少毫秒。其它诊断日志用它对齐时间轴。</summary>
     public long ElapsedMs => clock.ElapsedMilliseconds;
@@ -62,8 +67,8 @@ internal sealed unsafe class StartupTrace
 
         foreach (var group in groups)
         {
-            Record(group, "【主菜单】" + group.Title, group.NativeName,
-                ImGuiP.FindWindowByName(group.NativeName), "完整名", frame, areas);
+            var groupName = group.NativeName;
+            Record(group, groupName, ImGuiP.FindWindowByName(groupName), "完整名", frame, areas);
             foreach (var member in group.Members)
             {
                 var how = "窗口 ID";
@@ -73,7 +78,7 @@ internal sealed unsafe class StartupTrace
                     window = ImGuiP.FindWindowByName(member.NativeName);
                     how = "完整名";
                 }
-                Record(member, "【子菜单】" + DockManager.MemberTitle(member), member.NativeName, window, how, frame, areas);
+                Record(member, member.NativeName, window, how, frame, areas);
             }
         }
 
@@ -114,27 +119,27 @@ internal sealed unsafe class StartupTrace
             if ((long)frame - (long)window.LastFrameActive > 5) continue;
             if (window.Handle->Hidden != 0) continue;
             if (++count > 24) break;
-            log.Information("[窗口清单] 未托管的可见窗口：{Name} | Pos {X:F0},{Y:F0} | Size {W:F0}×{H:F0} | 平台窗口={Owned}",
-                Name(window), window.Pos.X, window.Pos.Y, window.SizeFull.X, window.SizeFull.Y, window.ViewportOwned);
+            log.Information("[窗口清单] 未托管的可见窗口 #{Window} | Pos {X:F0},{Y:F0} | Size {W:F0}×{H:F0} | 平台窗口={Owned}",
+                ids.ImGuiId(window.ID), window.Pos.X, window.Pos.Y, window.SizeFull.X, window.SizeFull.Y, window.ViewportOwned);
         }
         log.Information("[窗口清单] 本轮共 {Total} 个窗口，其中未托管的可见窗口 {Count} 个。", windows.Size, count);
     }
 
-    private void Record(object key, string title, string configuredName, ImGuiWindowPtr window, string how,
+    private void Record(object key, string configuredName, ImGuiWindowPtr window, string how,
         int frame, List<ScreenRect> areas)
     {
-        if (!entries.TryGetValue(key, out var entry)) entries[key] = entry = new Entry { Title = title };
+        if (!entries.TryGetValue(key, out var entry)) entries[key] = entry = new Entry { Label = ids.LabelFor(key) };
         if (window.Handle == null || window.Name == null) return;
 
         if (entry.ExistsMs < 0)
         {
             entry.ExistsMs = ElapsedMs;
             var real = Name(window);
-            log.Information("[启动诊断] ①窗口对象出现 {Ms}ms | 按{How}找到 | 配置名「{Configured}」 | 真名「{Real}」 | 名字一致={Same} | Pos {X:F0},{Y:F0} | 尺寸 {W:F0}×{H:F0} | Hidden={Hidden} | 帧龄={Age} | {Title}",
-                entry.ExistsMs, how, configuredName, real,
+            log.Information("[启动诊断] ①窗口对象出现 {Ms}ms | 按{How}找到 | 窗口 #{Window} | 名字一致={Same} | Pos {X:F0},{Y:F0} | 尺寸 {W:F0}×{H:F0} | Hidden={Hidden} | 帧龄={Age} | {Label}",
+                entry.ExistsMs, how, ids.ImGuiId(window.ID),
                 string.Equals(configuredName, real, StringComparison.Ordinal),
                 window.Pos.X, window.Pos.Y, window.SizeFull.X, window.SizeFull.Y,
-                window.Handle->Hidden, (long)frame - (long)window.LastFrameActive, title);
+                window.Handle->Hidden, (long)frame - (long)window.LastFrameActive, entry.Label);
         }
 
         if (entry.VisibleMs >= 0) return;
@@ -142,8 +147,8 @@ internal sealed unsafe class StartupTrace
         if (window.Handle->Hidden != 0 || age > 2) return;
         if (!OnAnyMonitor(window.Pos, areas)) return;
         entry.VisibleMs = ElapsedMs;
-        log.Information("[启动诊断] ②窗口可见 {Ms}ms | Pos {X:F0},{Y:F0} | 尺寸 {W:F0}×{H:F0} | 帧龄={Age} | {Title}",
-            entry.VisibleMs, window.Pos.X, window.Pos.Y, window.SizeFull.X, window.SizeFull.Y, age, title);
+        log.Information("[启动诊断] ②窗口可见 {Ms}ms | Pos {X:F0},{Y:F0} | 尺寸 {W:F0}×{H:F0} | 帧龄={Age} | {Label}",
+            entry.VisibleMs, window.Pos.X, window.Pos.Y, window.SizeFull.X, window.SizeFull.Y, age, entry.Label);
     }
 
     private void WriteSummary()    {
@@ -155,11 +160,11 @@ internal sealed unsafe class StartupTrace
         for (var i = 0; i < ordered.Count; i++)
         {
             var entry = ordered[i];
-            log.Information("[启动诊断]   第 {Index} 位 | 可见 {Visible} | 对象出现 {Exists} | {Title}",
+            log.Information("[启动诊断]   第 {Index} 位 | 可见 {Visible} | 对象出现 {Exists} | {Label}",
                 i + 1,
                 entry.VisibleMs >= 0 ? entry.VisibleMs + "ms" : "从未",
                 entry.ExistsMs >= 0 ? entry.ExistsMs + "ms" : "从未",
-                entry.Title);
+                entry.Label);
         }
     }
 

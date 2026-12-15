@@ -14,12 +14,19 @@ $autoHook = Join-Path $plugins 'AutoHook\6.1.1.6'
 $panel = Join-Path $plugins 'CharacterPanelRefined\1.8.6.1'
 $env:DALAMUD_HOME = $hooks
 dotnet build .\LocalToolkit.csproj -c Release
+pwsh -NoProfile -File .\tests\CheckReleasePaths.ps1
 $kit = Resolve-Path .\bin\Release\win-x64\LocalToolkit.dll
 dotnet run --project .\tests\Compatibility -c Release -- $hooks "$boss\BossMod.dll" "$wrath\WrathCombo.dll" "$duty\AutoDuty.dll"
 dotnet run --project .\tests\BossModChinese -c Release -- $hooks $boss $kit
 dotnet run --project .\tests\PluginLocalization -c Release -- $hooks $kit "$wrath\WrathCombo.dll" "$qst\Questionable.dll" "$autoHook\AutoHook.dll" "$panel\CharacterPanelRefined.dll"
 dotnet run --project .\tests\WindowGroups -c Release -- $hooks $kit
 ```
+
+## 发布前的隐私检查
+
+保留仓库根目录的 `Directory.Build.props`，它将 Release 调试信息中的源码目录映射为虚拟路径。构建后使用 PowerShell 7.2 或更高版本运行 `CheckReleasePaths.ps1`，检查主 DLL 的 CodeView、内嵌 PDB 文档名和 Source Link。可以用 `-Dll` 指定从安装包解出的 DLL。脚本只报告计数。
+
+`WindowGroups` 还会用模拟窗口检查恢复日志，验证目标代号会随加载更换、未开启身位记录时不写文件、错误摘要不含路径，以及带参数的图标地址不转交镜像。不要将真实配置、诊断输出或测试目录的构建产物加入提交。
 
 ## 窗口组合
 

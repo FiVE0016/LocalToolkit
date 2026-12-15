@@ -5,3 +5,27 @@
 *.suo
 *.pdb
 *.log
+
+# Local builds, diagnostics and copies of live settings
+*.dll
+*.zip
+*.dmp
+*.binlog
+*.bak
+*.userprefs
+diagnostics/
+events*.csv
+resize-*.jsonl
+installer-icon-report.json
+window-manager.json*
+dalamudConfig.json
+dalamudUI.ini
+pluginConfigs/
+installedPlugins/
+devPlugins/
+.env
+.env.*
+!.env.example
+*.pfx
+*.p12
+*.key

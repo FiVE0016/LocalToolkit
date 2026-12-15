@@ -412,6 +412,7 @@ internal static unsafe partial class Program
             TestFrameStats();
             TestRestoreSchedule(dal);
             TestToolboxHelp();
+            TestDiagnosticPrivacy();
             CreateManager();
             Test();
             CreateManager();

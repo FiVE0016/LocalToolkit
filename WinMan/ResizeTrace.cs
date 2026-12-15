@@ -14,11 +14,17 @@ internal sealed unsafe class ResizeTrace : IDisposable
     [DllImport("user32.dll")] private static extern uint GetDpiForWindow(nint hwnd);
     private readonly string? directory;
     private readonly IPluginLog log;
+    private readonly WindowDiagnosticIds ids;
     private StreamWriter? writer;
     private DateTime until, nextBefore, nextEnd;
     public string Status { get; private set; } = "尚未记录缩放诊断";
 
-    public ResizeTrace(string? directory, IPluginLog log) { this.directory = directory; this.log = log; }
+    public ResizeTrace(string? directory, IPluginLog log, WindowDiagnosticIds ids)
+    {
+        this.directory = directory;
+        this.log = log;
+        this.ids = ids;
+    }
 
     public void Start()
     {
@@ -33,7 +39,7 @@ internal sealed unsafe class ResizeTrace : IDisposable
             Status = "正在记录 15 秒：请拖动外层组合及原窗口边缘";
             log.Information("缩放诊断开始，文件 {File}", name);
         }
-        catch (Exception ex) { Status = "诊断文件创建失败：" + ex.Message; log.Warning(ex, "缩放诊断未开始。"); }
+        catch (Exception ex) { Status = "诊断文件创建失败：" + ex.GetType().Name; log.Warning("缩放诊断未开始，错误类型 {ErrorType}", ex.GetType().Name); }
     }
 
     public void Capture(string phase, int suppressedRequests)
@@ -64,10 +70,10 @@ internal sealed unsafe class ResizeTrace : IDisposable
                 if (hasClient) { GetClientRect(hwnd, out client); GetWindowRect(hwnd, out outer); }
                 samples.Add(new
                 {
-                    id = basic.ID, pos = new[] { basic.Pos.X, basic.Pos.Y }, size = new[] { basic.Size.X, basic.Size.Y },
+                    id = ids.ImGuiId(basic.ID), pos = new[] { basic.Pos.X, basic.Pos.Y }, size = new[] { basic.Size.X, basic.Size.Y },
                     lastPlatformSize = new[] { viewport.LastPlatformSize.X, viewport.LastPlatformSize.Y },
                     requestSize = basic.PlatformRequestResize, requestMove = basic.PlatformRequestMove,
-                    name = window.Handle == null ? "" : Marshal.PtrToStringUTF8((nint)window.Name),
+                    windowId = window.Handle == null ? 0 : ids.ImGuiId(window.ID),
                     windowSize = window.Handle == null ? null : new[] { window.SizeFull.X, window.SizeFull.Y },
                     border = window.Handle == null ? -1 : window.ResizeBorderHeld,
                     flags = window.Handle == null ? 0u : (uint)window.Flags,
@@ -81,17 +87,17 @@ internal sealed unsafe class ResizeTrace : IDisposable
             {
                 time = DateTimeOffset.UtcNow.ToString("O"), phase, frame = context.FrameCount,
                 mouse = new[] { io.MousePos.X, io.MousePos.Y }, left = ImGui.IsMouseDown(ImGuiMouseButton.Left),
-                activeId = context.ActiveId, activeWindow = context.ActiveIdWindow.Handle == null ? 0 : context.ActiveIdWindow.ID,
+                activeId = ids.ImGuiId(context.ActiveId), activeWindow = context.ActiveIdWindow.Handle == null ? 0 : ids.ImGuiId(context.ActiveIdWindow.ID),
                 suppressedRequests, viewports = samples,
             }));
         }
-        catch (Exception ex) { Dispose(); Status = "诊断记录停止：" + ex.Message; log.Warning(ex, "缩放诊断停止，窗口管理继续运行。"); }
+        catch (Exception ex) { Dispose(); Status = "诊断记录停止：" + ex.GetType().Name; log.Warning("缩放诊断停止，窗口管理继续运行。错误类型 {ErrorType}", ex.GetType().Name); }
     }
 
     public void Dispose()
     {
         var previous = writer; writer = null;
         try { previous?.Dispose(); }
-        catch (Exception ex) { log.Warning(ex, "关闭缩放诊断文件失败。"); }
+        catch (Exception ex) { log.Warning("关闭缩放诊断文件失败，错误类型 {ErrorType}", ex.GetType().Name); }
     }
 }

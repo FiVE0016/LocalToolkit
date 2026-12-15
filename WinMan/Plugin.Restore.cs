@@ -112,10 +112,10 @@ internal sealed partial class WindowManagerModule
             foreach (var member in group.Members)
             {
                 if (!member.NeedsRestore || IsSettingsWindow(member)) continue;
-                var title = MemberTitle(member);
+                var label = DiagnosticIds.LabelFor(member);
                 if (RestoreMatch.TryGetDalamudCommand(member.NativeName, out var command))
                 {
-                    if (restoredEntries.Add(command) && TryOpenDalamudWindow(title, command, retry: false)) opened.Add(member);
+                    if (restoredEntries.Add(command) && TryOpenDalamudWindow(label, command, retry: false)) opened.Add(member);
                     else Skip(member);
                     continue;
                 }
@@ -124,21 +124,21 @@ internal sealed partial class WindowManagerModule
                 if (plugin == null && string.IsNullOrEmpty(member.OwnerInternalName))
                 {
                     Skip(member);
-                    log.Information("[多屏窗口管理] 跳过「{Window}」：认不出所属插件。可在设置页「窗口与组合」里手动指定归属。", title);
+                    log.Information("[多屏窗口管理] 跳过「{Window}」：认不出所属插件。可在设置页「窗口与组合」里手动指定归属。", label);
                     continue;
                 }
                 if (plugin == null || !plugin.IsLoaded)
                 {
-                    var owner = plugin?.InternalName ?? member.OwnerInternalName;
+                    var owner = plugin?.InternalName ?? "未注册";
                     if (now < restoreDeadline)
                     {
                         deferredRestore.Add(member);
-                        log.Information("[多屏窗口管理] 延后恢复「{Window}」，等待插件 {Name} 加载。", title, owner);
+                        log.Information("[多屏窗口管理] 延后恢复「{Window}」，等待插件 {Name} 加载。", label, owner);
                     }
                     else
                     {
                         Skip(member);
-                        log.Information("[多屏窗口管理] 跳过「{Window}」：等候插件 {Name} 加载已超时。", title, owner);
+                        log.Information("[多屏窗口管理] 跳过「{Window}」：等候插件 {Name} 加载已超时。", label, owner);
                     }
                     continue;
                 }
@@ -198,24 +198,24 @@ internal sealed partial class WindowManagerModule
             member.OwnerInternalName = plugin.InternalName;
             dirty = true;
         }
-        var title = MemberTitle(member);
+        var label = DiagnosticIds.LabelFor(member);
         var openConfig = ShouldOpenConfig(member, plugin);
         if (!restoredEntries.Add(plugin.InternalName + (openConfig ? "|config" : "|main")) ||
             HasRenderedEntry(plugin, openConfig))
         {
-            log.Information("[多屏窗口管理] 跳过「{Window}」：{Name} 的同类界面已显示或已请求打开。", title, plugin.InternalName);
+            log.Information("[多屏窗口管理] 跳过「{Window}」：{Name} 的同类界面已显示或已请求打开。", label, plugin.InternalName);
             return false;
         }
         if (!openConfig && !plugin.HasMainUi)
         {
-            log.Information("[多屏窗口管理] 跳过「{Window}」：插件 {Name} 没有可打开的界面入口。", title, plugin.InternalName);
+            log.Information("[多屏窗口管理] 跳过「{Window}」：插件 {Name} 没有可打开的界面入口。", label, plugin.InternalName);
             return false;
         }
-        if (!TryOpenPluginWindow(title, plugin, openConfig)) return false;
+        if (!TryOpenPluginWindow(label, plugin, openConfig)) return false;
 
-        var destination = openConfig ? $"{plugin.Name} 的设置界面" : plugin.Name;
-        if (deferred) log.Information("[多屏窗口管理] 插件已加载，补开「{Window}」→ {Name}", title, destination);
-        else log.Information("[多屏窗口管理] 恢复「{Window}」→ {Name}", title, destination);
+        var destination = openConfig ? $"{plugin.InternalName} 的设置界面" : plugin.InternalName;
+        if (deferred) log.Information("[多屏窗口管理] 插件已加载，补开「{Window}」→ {Name}", label, destination);
+        else log.Information("[多屏窗口管理] 恢复「{Window}」→ {Name}", label, destination);
         return true;
     }
 
@@ -229,17 +229,17 @@ internal sealed partial class WindowManagerModule
             if (!CanStillRestore(member)) continue;
             // 此后不再发请求。恢复失败后用户自己打开窗口时应正常切换标签。
             member.FavoritePending = false;
-            var title = MemberTitle(member);
+            var label = DiagnosticIds.LabelFor(member);
             if (RestoreMatch.TryGetDalamudCommand(member.NativeName, out var command))
             {
-                TryOpenDalamudWindow(title, command, retry: true);
+                TryOpenDalamudWindow(label, command, retry: true);
                 continue;
             }
             var plugin = FindPluginFor(member);
             if (plugin == null || !plugin.IsLoaded) continue;
             var openConfig = ShouldOpenConfig(member, plugin);
-            if ((openConfig || plugin.HasMainUi) && !HasRenderedEntry(plugin, openConfig) && TryOpenPluginWindow(title, plugin, openConfig))
-                log.Information("[多屏窗口管理] 补发窗口「{Window}」", title);
+            if ((openConfig || plugin.HasMainUi) && !HasRenderedEntry(plugin, openConfig) && TryOpenPluginWindow(label, plugin, openConfig))
+                log.Information("[多屏窗口管理] 补发窗口「{Window}」", label);
         }
     }
 
@@ -252,7 +252,7 @@ internal sealed partial class WindowManagerModule
             other.HasRendered && string.Equals(other.OwnerInternalName, plugin.InternalName, StringComparison.OrdinalIgnoreCase)
             && ShouldOpenConfig(other, plugin) == openConfig));
 
-    private bool TryOpenPluginWindow(string title, IExposedPlugin plugin, bool openConfig)
+    private bool TryOpenPluginWindow(string label, IExposedPlugin plugin, bool openConfig)
     {
         try
         {
@@ -262,27 +262,27 @@ internal sealed partial class WindowManagerModule
         }
         catch (Exception ex)
         {
-            log.Warning(ex, "恢复窗口失败：{Window}", title);
+            log.Warning("恢复窗口失败：{Window}，错误类型 {ErrorType}", label, ex.GetBaseException().GetType().Name);
             return false;
         }
     }
 
-    private bool TryOpenDalamudWindow(string title, string command, bool retry)
+    private bool TryOpenDalamudWindow(string label, string command, bool retry)
     {
         try
         {
             if (!commands.ProcessCommand(command))
             {
-                log.Warning("[多屏窗口管理] 卫月命令未执行，跳过「{Window}」：{Command}", title, command);
+                log.Warning("[多屏窗口管理] 卫月命令未执行，跳过「{Window}」：{Command}", label, command);
                 return false;
             }
-            if (retry) log.Information("[多屏窗口管理] 补发卫月窗口「{Window}」：{Command}", title, command);
-            else log.Information("[多屏窗口管理] 恢复卫月窗口「{Window}」：执行 {Command}", title, command);
+            if (retry) log.Information("[多屏窗口管理] 补发卫月窗口「{Window}」：{Command}", label, command);
+            else log.Information("[多屏窗口管理] 恢复卫月窗口「{Window}」：执行 {Command}", label, command);
             return true;
         }
         catch (Exception ex)
         {
-            log.Warning(ex, "恢复卫月窗口失败：{Window}", title);
+            log.Warning("恢复卫月窗口失败：{Window}，错误类型 {ErrorType}", label, ex.GetBaseException().GetType().Name);
             return false;
         }
     }

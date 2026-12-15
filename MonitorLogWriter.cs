@@ -61,6 +61,8 @@ internal sealed class MonitorLogWriter
 
     private async Task WorkAsync()
     {
+        // Leave existing diagnostics untouched until the first sample or explicit clear.
+        if (!await queue.Reader.WaitToReadAsync().ConfigureAwait(false)) return;
         Initialize();
         var buffer = new StringBuilder();
         while (await queue.Reader.WaitToReadAsync().ConfigureAwait(false))

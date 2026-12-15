@@ -1,5 +1,4 @@
 using System.Buffers.Binary;
-using System.Reflection;
 using System.Reflection.Metadata;
 using System.Reflection.PortableExecutable;
 using System.Security.Cryptography;
@@ -47,7 +46,7 @@ internal sealed class InstallerIconRepair : IDisposable
         try
         {
             var assembly = typeof(IDalamudPluginInterface).Assembly;
-            report.LoadedAssembly = assembly.Location;
+            report.LoadedAssembly = assembly.GetName().Name;
             report.LoadedVersion = assembly.GetName().Version?.ToString();
             report.LoadedModuleId = assembly.ManifestModule.ModuleVersionId.ToString();
             try
@@ -59,7 +58,7 @@ internal sealed class InstallerIconRepair : IDisposable
             }
             catch (Exception ex)
             {
-                report.DiskModuleError = ex.Message;
+                report.DiskModuleError = DiagnosticPrivacy.Error(ex);
             }
 
             var cache = PluginIconCache.Open()
@@ -74,13 +73,10 @@ internal sealed class InstallerIconRepair : IDisposable
                 {
                     InternalName = PluginIconCache.Read(plugin, "InternalName") as string ?? string.Empty,
                     IsDev = true,
-                    DllPath = (PluginIconCache.Read(plugin, "DllFile") as FileInfo)?.FullName,
-                    CacheKey = PluginIconCache.Read(plugin, "EffectiveWorkingPluginId")?.ToString(),
-                    IconPath = file.FullName,
                     IconExists = true,
                 };
                 report.Icons.Add(item);
-                if (item.CacheKey is not { Length: > 0 } key)
+                if (PluginIconCache.Read(plugin, "EffectiveWorkingPluginId")?.ToString() is not { Length: > 0 } key)
                 {
                     item.Error = "无法判断安装器图标的缓存键。";
                     continue;
@@ -114,12 +110,11 @@ internal sealed class InstallerIconRepair : IDisposable
                     {
                         item.TextureWidth = texture.Width;
                         item.TextureHeight = texture.Height;
-                        item.TextureHandle = texture.Handle.ToString();
                     }
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {
-                    item.Error = ex is TargetInvocationException { InnerException: { } inner } ? inner.Message : ex.Message;
+                    item.Error = DiagnosticPrivacy.Error(ex);
                 }
             }
 
@@ -134,8 +129,8 @@ internal sealed class InstallerIconRepair : IDisposable
         }
         catch (Exception ex)
         {
-            report.Error = ex.ToString();
-            Volatile.Write(ref status, "安装器图标检查未完成：" + ex.Message);
+            report.Error = DiagnosticPrivacy.Error(ex);
+            Volatile.Write(ref status, "安装器图标检查未完成，" + report.Error);
         }
 
         try
@@ -144,12 +139,12 @@ internal sealed class InstallerIconRepair : IDisposable
             Directory.CreateDirectory(Path.GetDirectoryName(reportPath)!);
             var json = JsonSerializer.Serialize(report, new JsonSerializerOptions { WriteIndented = true });
             await File.WriteAllTextAsync(reportPath, json, token).ConfigureAwait(false);
-            log.Information("安装器本地图标已刷新：{Loaded}/{Found}；报告 {ReportPath}", report.Loaded, report.Icons.Count, reportPath);
+            log.Information("安装器本地图标已刷新 {Loaded}/{Found}，报告见配置目录的 {ReportFile}", report.Loaded, report.Icons.Count, Path.GetFileName(reportPath));
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
         catch (Exception ex)
         {
-            log.Warning(ex, "安装器图标诊断保存失败。");
+            log.Warning("安装器图标诊断保存失败，{Error}", DiagnosticPrivacy.Error(ex));
         }
     }
 
@@ -195,9 +190,6 @@ internal sealed class InstallerIconRepair : IDisposable
     {
         public string InternalName { get; init; } = string.Empty;
         public bool IsDev { get; init; }
-        public string? DllPath { get; init; }
-        public string? CacheKey { get; init; }
-        public string? IconPath { get; init; }
         public bool IconExists { get; init; }
         public int IconBytes { get; set; }
         public uint IconWidth { get; set; }
@@ -209,7 +201,6 @@ internal sealed class InstallerIconRepair : IDisposable
         public string? CacheAfter { get; set; }
         public int TextureWidth { get; set; }
         public int TextureHeight { get; set; }
-        public string? TextureHandle { get; set; }
         public string? Error { get; set; }
     }
 }

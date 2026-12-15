@@ -109,12 +109,12 @@ internal sealed class WindowConfigurationStore(string path, IPluginLog log)
             }
             catch (Exception ex)
             {
-                log.Warning(ex, "保存窗口管理配置失败。");
+                log.Warning("保存窗口管理配置失败，{Error}", DiagnosticPrivacy.Error(ex));
             }
             finally
             {
                 try { File.Delete(tempPath); }
-                catch (Exception ex) { log.Debug(ex, "无法清理窗口管理临时配置。"); }
+                catch (Exception ex) { log.Debug("无法清理窗口管理临时配置，{Error}", DiagnosticPrivacy.Error(ex)); }
             }
         }
     }
@@ -129,7 +129,7 @@ internal sealed class WindowConfigurationStore(string path, IPluginLog log)
         }
         catch (Exception ex)
         {
-            log.Warning(ex, "无法读取窗口管理配置：{FileName}", Path.GetFileName(filePath));
+            log.Warning("无法读取窗口管理配置 {FileName}，{Error}", Path.GetFileName(filePath), DiagnosticPrivacy.Error(ex));
             return null;
         }
     }

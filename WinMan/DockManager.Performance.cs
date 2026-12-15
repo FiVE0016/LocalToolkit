@@ -61,7 +61,7 @@ internal sealed unsafe partial class DockManager
         var members = 0;
         foreach (var group in config.Groups) members += group.Members.Count;
         var size = memberSizeInfo is { } info
-            ? $"，选中成员「{MemberTitle(info.Member)}」期望 {info.Target.X:F0}×{info.Target.Y:F0}，实际 {info.Actual.X:F0}×{info.Actual.Y:F0}"
+            ? $"，选中{DiagnosticIds.LabelFor(info.Member)} 期望 {info.Target.X:F0}×{info.Target.Y:F0}，实际 {info.Actual.X:F0}×{info.Actual.Y:F0}"
             : string.Empty;
         log.Information($"帧统计：{mode}，{sample.Count} 帧，{sample.Summary}，独立窗口 {IndependentWindowCount} 个（游戏内 {IndependentInsideGame}，峰值 {sample.PeakWindows}），共 {IndependentPixels} 像素，成员记录 {members} 条{(hidden ? "，全局隐藏" : "")}{size}");
     }

@@ -21,6 +21,7 @@ internal static unsafe partial class Program
         var plugins = (IList)Activator.CreateInstance(typeof(List<>).MakeGenericType(pluginType))!;
         var unloaded = new HashSet<string>();
         var requests = new List<string>();
+        var messages = new List<string>();
         var layout = Activator.CreateInstance(T("Configuration"))!;
         var group = Activator.CreateInstance(T("ManagedGroup"))!;
         object instance = null!;
@@ -72,7 +73,13 @@ internal static unsafe partial class Program
             Field("restoreAt").SetValue(instance, start);
             foreach (var name in new[] { "restoredEntries", "deferredRestore", "restoreRetries", "unloadedPluginsSince" })
                 Field(name).SetValue(instance, Activator.CreateInstance(Field(name).FieldType));
-            Service("log");
+            Service("log", (_, args) =>
+            {
+                foreach (var arg in args)
+                    if (arg is object[] fields) messages.AddRange(fields.OfType<string>());
+                    else if (arg is string text) messages.Add(text);
+                return null;
+            });
             Service("framework");
             Service("condition");
             Service("pi", (method, _) => method == "get_InstalledPlugins" ? plugins : null);
@@ -124,6 +131,9 @@ internal static unsafe partial class Program
         Check(requests.Order().SequenceEqual(new[] { "Favorite.main", "Previous.settings", "NeverDrawn.main",
             "Removed.main", "/xlplugins" }.Order()), "favorites plus previous open state, no duplicate opens or missing UI calls");
         Check((bool)Read(group, "Collapsed")!, "startup requests preserve a collapsed group");
+        Check(messages.Any(s => s.StartsWith("成员#")) &&
+              !messages.Any(s => s.Contains("本地化标题") || s.Contains("###stable") || s.Contains("Previous Settings")),
+              "restore diagnostics identify members without logging user-defined window names");
         Check(!(bool)Read(noUi, "NeedsRestore")!, "missing UI does not leave a stale favorite request");
         DrawThenClose(favorite);
         Draw(previous);

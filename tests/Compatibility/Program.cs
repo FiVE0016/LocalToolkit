@@ -78,7 +78,7 @@ foreach (var file in paths.Skip(1))
             Probe(manager + "+<>c__DisplayClass19_0", "<ChatCommand>b__0");
             Probe(manager, "TargetCheck/1");
             break;
-        default: throw new NotSupportedException(file);
+        default: throw new NotSupportedException(Path.GetFileName(file));
     }
 }
 Console.WriteLine($"# {checkedCount} methods, {failures} differences or errors");

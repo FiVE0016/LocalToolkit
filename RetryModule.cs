@@ -126,15 +126,17 @@ public sealed class RetryModule : IDisposable
         catch (Exception ex)
         {
             last = "检查仓库时出错，详情见日志";
-            log.Warning(ex, "LocalToolkit: 检查仓库重试状态失败");
+            log.Warning("LocalToolkit: 检查仓库重试状态失败，{Error}", DiagnosticPrivacy.Error(ex));
         }
     }
 
     private void StartFirstAvailableRetry(object manager, IEnumerable repositories, RepositoryApi binding, long now, bool manual)
     {
         var hasFailure = false;
+        var index = 0;
         foreach (var repository in repositories)
         {
+            ++index;
             if (repository == null)
                 continue;
             var address = binding.Url.GetValue(repository) as string;
@@ -153,9 +155,7 @@ public sealed class RetryModule : IDisposable
             if (binding.Reload.Invoke(manager, [repository]) is not Task work)
                 throw new InvalidOperationException("卫月没有返回仓库刷新任务。");
 
-            var name = Uri.TryCreate(address, UriKind.Absolute, out var uri) && !string.IsNullOrEmpty(uri.Host)
-                ? uri.Host
-                : "仓库";
+            var name = $"仓库 #{index}";
             attempts++;
             last = $"正在重试 {name}";
             pending = new PendingRetry(work, repository, address, name, binding.State);
@@ -176,7 +176,7 @@ public sealed class RetryModule : IDisposable
             {
                 cooldowns.Remove(completed.Address);
                 last = $"{completed.Name} 已恢复";
-                log.Information("LocalToolkit: 仓库 {Host} 已恢复", completed.Name);
+                log.Information("LocalToolkit: {Repository} 已恢复", completed.Name);
                 return;
             }
 
@@ -185,7 +185,7 @@ public sealed class RetryModule : IDisposable
         catch (Exception ex)
         {
             RecordFailure(completed, $"{completed.Name} 重试失败，详情见日志");
-            log.Warning(ex, "LocalToolkit: 仓库重试失败");
+            log.Warning("LocalToolkit: 仓库重试失败，{Error}", DiagnosticPrivacy.Error(ex));
         }
     }
 

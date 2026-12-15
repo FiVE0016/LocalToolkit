@@ -17,6 +17,8 @@ internal sealed partial class WindowManagerModule
     private readonly WindowConfigurationStore configStore;
     private readonly Configuration config;
     private readonly DockManager? manager;
+    private WindowDiagnosticIds? fallbackIds;
+    private WindowDiagnosticIds DiagnosticIds => manager?.DiagnosticIds ?? (fallbackIds ??= new());
     private readonly InstallerIconRepair installerIcons;
     private readonly Action<InstallerIconRepair>? drawMaintenance;
     private readonly Action? drawCombat;
@@ -53,7 +55,7 @@ internal sealed partial class WindowManagerModule
         open = PrepareStartup(config, pi.Reason);
         installerIcons = new InstallerIconRepair(pi, log);
         try { manager = new DockManager(pi, config, Save, log, interop) { IsUnloading = () => framework.IsFrameworkUnloading }; }
-        catch (Exception ex) { error = ex.Message; log.Error(ex, "多屏窗口管理未启用。"); }
+        catch (Exception ex) { error = DiagnosticPrivacy.Error(ex); log.Error("多屏窗口管理未启用，{Error}", error); }
         // 启动闸门：只有「插件加载时游戏还没登录」（正常启动游戏）才启用「等齐再一起显示」。
         // 游戏中用插件管理器重新启用插件时不启用，保持原来的即时显示，避免无故空白几秒。
         manager?.SetStartupHold(pluginClientState is null || !pluginClientState.IsLoggedIn);
@@ -135,7 +137,7 @@ internal sealed partial class WindowManagerModule
     {
         if (disposed || framework.IsFrameworkUnloading) return;
         try { manager?.Initialize(); }
-        catch (Exception ex) { error = ex.Message; log.Error(ex, "窗口管理初始化失败。"); manager?.Dispose(); }
+        catch (Exception ex) { error = DiagnosticPrivacy.Error(ex); log.Error("窗口管理初始化失败，{Error}", error); manager?.Dispose(); }
         if (!open) return;
         var focus = focusRequested;
         focusRequested = false;
@@ -596,7 +598,7 @@ internal sealed partial class WindowManagerModule
                             ListDragController.MoveItem(members, from, to);
                             group.ManualOrder = true;
                             Save();
-                            log.Information("选项卡顺序拖动：{From} → {To}，已保存：{Title}", from, to, group.Title);
+                            log.Information("选项卡顺序拖动：{From} → {To}，已保存：{Group}", from, to, DiagnosticIds.LabelFor(group));
                         }
                     }
 
