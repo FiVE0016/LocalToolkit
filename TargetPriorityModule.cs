@@ -18,6 +18,7 @@ internal sealed class TargetPriorityModule : IDisposable
     private const uint CannotSpecifyTarget = 563;
     private const ulong GameDefaultActionTarget = 0xE0000000;
     private const ulong BlockedActionTarget = ulong.MaxValue;
+    private readonly DailyStartup daily;
     private readonly ToolboxPreferences preferences;
     private readonly ICommandManager commands;
     private readonly IFramework framework;
@@ -56,7 +57,7 @@ internal sealed class TargetPriorityModule : IDisposable
     private long nextWarning;
     private long nextRestore;
 
-    internal TargetPriorityModule(IDalamudPluginInterface pi, ToolboxPreferences preferences, IGameInteropProvider interop,
+    internal TargetPriorityModule(DailyStartup daily, IDalamudPluginInterface pi, ToolboxPreferences preferences, IGameInteropProvider interop,
         ICommandManager commands, IFramework framework, IClientState client, ICondition condition,
         IObjectTable objects, ITargetManager targets, IDataManager data, IChatGui chat, IPluginLog log, IAddonLifecycle lifecycle, ISigScanner scanner,
         Func<bool> automationPaused, Func<bool> castCoordinationEnabled, Func<uint, bool> delayBossAction,
@@ -65,6 +66,7 @@ internal sealed class TargetPriorityModule : IDisposable
         Func<uint, ulong, IEnumerable<ulong>, ulong>? routeAutomaticAttack = null,
         Func<uint, ulong, bool>? allowFinalWrathAttack = null)
     {
+        this.daily = daily;
         this.preferences = preferences;
         this.commands = commands;
         this.framework = framework;
@@ -271,7 +273,7 @@ internal sealed class TargetPriorityModule : IDisposable
 
     private void Update(IFramework _)
     {
-        if (disposed)
+        if (disposed || !daily.Ready)
             return;
         try
         {

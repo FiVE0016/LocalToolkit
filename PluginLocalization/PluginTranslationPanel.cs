@@ -9,6 +9,7 @@ internal sealed partial class PluginTranslationManager
     internal void Draw()
     {
         if (disposed) return;
+        if (!daily.Ready) ImGui.TextWrapped(daily.Status);
         if (ImGui.Button("重新检查兼容性"))
         {
             foreach (var entry in entries)
@@ -58,6 +59,7 @@ internal sealed partial class PluginTranslationManager
                     ImGui.SetTooltip($"{entry.Name}  {entry.Provider.GetName().Version}");
                 ImGui.TableNextColumn();
                 if (!enabled) ImGui.TextDisabled("已关闭");
+                else if (entry.Category == Kind.Interface && !daily.Ready) ImGui.TextDisabled("等待联动");
                 else if (entry.Recheck) ImGui.TextUnformatted("正在检查…");
                 else if (entry.Failure != null) ImGui.TextWrapped(entry.Failure);
                 else if (entry.Translation is { } translation)

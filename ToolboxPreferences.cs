@@ -4,7 +4,7 @@ namespace LocalToolkit;
 
 public sealed class Configuration : IPluginConfiguration
 {
-    internal const int CurrentVersion = 16;
+    internal const int CurrentVersion = 17;
 
     public int Version { get; set; } = CurrentVersion;
     public bool AutoHideOrderHotbar { get; set; }
@@ -28,6 +28,7 @@ public sealed class Configuration : IPluginConfiguration
     public bool SkipStartupScreens { get; set; } = true;
     public bool SkipExitCountdown { get; set; } = true;
     public bool BossModChinese { get; set; } = true;
+    public bool DailyMaintenance { get; set; }
     public HashSet<string> DisabledTranslations { get; set; } = new(StringComparer.Ordinal);
     public bool ReserveTankInvulnerability { get; set; }
     public bool AutoTankStanceOnDutyEntry { get; set; }

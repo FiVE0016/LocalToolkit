@@ -23,6 +23,7 @@ internal sealed partial class WrathTankTargetAdapter : IDisposable
     private const int UnknownEnmity = -2;
     private const long PressureWindow = 8_000;
     private static WrathTankTargetAdapter? active;
+    private readonly DailyStartup daily;
     private readonly IDalamudPluginInterface pi;
     private readonly ToolboxPreferences preferences;
     private readonly IFramework framework;
@@ -49,12 +50,13 @@ internal sealed partial class WrathTankTargetAdapter : IDisposable
     private volatile bool disposed;
     private volatile string status = "坦克移动选敌已关闭。";
 
-    internal WrathTankTargetAdapter(IDalamudPluginInterface pi, ToolboxPreferences preferences, IFramework framework,
+    internal WrathTankTargetAdapter(DailyStartup daily, IDalamudPluginInterface pi, ToolboxPreferences preferences, IFramework framework,
         IClientState client, ICondition condition, IObjectTable objects, IDataManager data, IPluginLog log,
         Func<bool> protectedTarget, Func<bool> automationPaused, ITargetManager? targets = null,
         Func<ulong>? manualLock = null, Func<bool>? borrowedTarget = null, Action<uint, ulong>? requestApproach = null,
         Action<ulong>? preferReachableTarget = null)
     {
+        this.daily = daily;
         this.pi = pi;
         this.preferences = preferences;
         this.framework = framework;
@@ -118,7 +120,7 @@ internal sealed partial class WrathTankTargetAdapter : IDisposable
 
     private void Update(IFramework _)
     {
-        if (disposed)
+        if (disposed || !daily.Ready)
             return;
 
         try

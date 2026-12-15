@@ -8,8 +8,9 @@ internal static class MaintenancePanel
 {
     internal static void DrawCombat(TargetPriorityModule? targetPriority, SheathedAutomationModule? sheathedAutomation,
         IncomingAutoTargetModule incomingAutoTarget, MovementCastModule? movementCast, WrathTankTargetAdapter? wrathTankTarget,
-        PlayerUtilityModule? playerUtility)
+        PlayerUtilityModule? playerUtility, DailyStartup daily)
     {
+        if (!daily.Ready) ImGui.TextWrapped(daily.Status);
         if (ImGui.CollapsingHeader("受击选敌"))
         {
             var available = incomingAutoTarget.TryGetEnabled(out var enabled);
@@ -252,8 +253,23 @@ internal static class MaintenancePanel
     }
 
     internal static void DrawMaintenance(RetryModule? retry, IconFixModule? icons, SquadronHide? squadron,
-        InstallerIconRepair installerIcons, IdleKeepAlive? idle, SessionShortcuts? session)
+        InstallerIconRepair installerIcons, IdleKeepAlive? idle, SessionShortcuts? session, DailyStartup daily)
     {
+        if (ImGui.CollapsingHeader("Daily Routines 兼容", daily.Maintenance
+                ? ImGuiTreeNodeFlags.DefaultOpen : ImGuiTreeNodeFlags.None))
+        {
+            ImGui.TextWrapped(daily.Status);
+            var maintenance = daily.Maintenance;
+            if (ImGui.Checkbox("安装与更新模式", ref maintenance)) daily.SetMaintenance(maintenance);
+            if (daily.Maintenance && daily.Ready)
+                ImGui.TextWrapped("请完整退出并重启游戏。当前进程已经允许联动，单独重载工具箱无法清除影响。");
+            else if (daily.Maintenance)
+                ImGui.TextWrapped("确认 Daily 模块列表正常后，取消勾选即可恢复界面汉化和战斗联动。");
+            else
+                ImGui.TextWrapped("正常启动无需勾选。要安装、更新或重新启用 Daily，请先勾选并重启游戏，完成后取消勾选。");
+            if (daily.SaveError != null) ImGui.TextWrapped(daily.SaveError);
+        }
+
         if (ImGui.CollapsingHeader("启动与退出"))
         {
             if (session != null)

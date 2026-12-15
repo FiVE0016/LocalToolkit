@@ -10,6 +10,7 @@ internal sealed unsafe class SheathedAutomationModule : IDisposable
 {
     private enum State { Disabled, WaitingForPlayer, WaitingForAutoDuty, AutoDuty, DutyNavigation, Quest, Navigation, Drawn, ManualTarget, Paused }
 
+    private readonly DailyStartup daily;
     private readonly ToolboxPreferences preferences;
     private readonly IFramework framework;
     private readonly IClientState client;
@@ -30,9 +31,10 @@ internal sealed unsafe class SheathedAutomationModule : IDisposable
     private State? previous;
     private long nextWarning;
 
-    internal SheathedAutomationModule(IDalamudPluginInterface pi, ToolboxPreferences preferences, IFramework framework,
+    internal SheathedAutomationModule(DailyStartup daily, IDalamudPluginInterface pi, ToolboxPreferences preferences, IFramework framework,
         IClientState client, ICondition condition, IObjectTable objects, IPluginLog log, Func<bool>? hasManualAttackTarget = null)
     {
+        this.daily = daily;
         this.preferences = preferences;
         this.framework = framework;
         this.client = client;
@@ -106,7 +108,7 @@ internal sealed unsafe class SheathedAutomationModule : IDisposable
 
     private void Update(IFramework _)
     {
-        if (disposed) return;
+        if (disposed || !daily.Ready) return;
         try
         {
             var problem = Enabled || preferences.Current.ApproachBlockedTarget ? adapters.Refresh() : null;

@@ -10,6 +10,7 @@ namespace LocalToolkit;
 public sealed class Plugin : IDalamudPlugin
 {
     private readonly ICommandManager commands;
+    private readonly DailyStartup daily;
     private readonly MonitorModule? monitor;
     private readonly RetryModule? retry;
     private readonly SquadronHide? squadron;
@@ -40,7 +41,8 @@ public sealed class Plugin : IDalamudPlugin
     {
         this.commands = commands;
         var preferences = new ToolboxPreferences(LoadPreferences(pi, log), pi.SavePluginConfig);
-        try { translations = new PluginTranslationManager(preferences, pi, framework, log); }
+        daily = new DailyStartup(pi, framework, preferences, log);
+        try { translations = new PluginTranslationManager(daily, preferences, pi, framework, log); }
         catch (Exception error) { log.Warning(error, "插件汉化管理器未加载。"); }
         try
         {
@@ -53,7 +55,7 @@ public sealed class Plugin : IDalamudPlugin
         var incomingAutoTarget = new IncomingAutoTargetModule(gameConfig, framework, clientState, log);
         try
         {
-            sheathedAutomation = new SheathedAutomationModule(pi, preferences, framework, clientState, condition, objects, log,
+            sheathedAutomation = new SheathedAutomationModule(daily, pi, preferences, framework, clientState, condition, objects, log,
                 () => targetPriority?.HasManualAttackTarget() == true);
         }
         catch (Exception ex)
@@ -71,7 +73,7 @@ public sealed class Plugin : IDalamudPlugin
         }
         try
         {
-            wrathIpcStatus = new WrathIpcStatus(pi, framework, log);
+            wrathIpcStatus = new WrathIpcStatus(daily, pi, framework, log);
         }
         catch (Exception ex)
         {
@@ -79,7 +81,7 @@ public sealed class Plugin : IDalamudPlugin
         }
         try
         {
-            targetPriority = new TargetPriorityModule(pi, preferences, interop, commands, framework, clientState,
+            targetPriority = new TargetPriorityModule(daily, pi, preferences, interop, commands, framework, clientState,
                 condition, objects, targets, data, chat, log, lifecycle, scanner, () => sheathedAutomation?.IsPaused() == true,
                 () => movementCast?.Enabled == true, action => movementCast?.ShouldDelayBossAction(action) == true,
                 () => wrathIpcStatus?.Availability ?? WrathIpcAvailability.Unavailable,
@@ -94,7 +96,7 @@ public sealed class Plugin : IDalamudPlugin
         }
         try
         {
-            wrathTankTarget = new WrathTankTargetAdapter(pi, preferences, framework, clientState, condition, objects,
+            wrathTankTarget = new WrathTankTargetAdapter(daily, pi, preferences, framework, clientState, condition, objects,
                 data, log, () => targetPriority?.HasProtectedTarget() == true, () => sheathedAutomation?.IsPaused() == true,
                 targets, () => targetPriority?.ManualCombatLock() ?? 0, () => targetPriority?.HasBorrowedTarget() == true,
                 (action, target) => combatApproach?.Request(action, target),
@@ -224,9 +226,9 @@ public sealed class Plugin : IDalamudPlugin
         try
         {
             windowManager = new WindowManagerModule(pi, commands, log, framework, clientState, condition, interop,
-                installerIcons => MaintenancePanel.DrawMaintenance(retry, iconFix, squadron, installerIcons, idleKeepAlive, session),
+                installerIcons => MaintenancePanel.DrawMaintenance(retry, iconFix, squadron, installerIcons, idleKeepAlive, session, daily),
                 () => MaintenancePanel.DrawCombat(targetPriority, sheathedAutomation, incomingAutoTarget, movementCast, wrathTankTarget,
-                    playerUtility),
+                    playerUtility, daily),
                 () => MaintenancePanel.DrawItems(autoPotion, glamourOutfits, cabinetAutoStore),
                 () =>
                 {
@@ -258,6 +260,7 @@ public sealed class Plugin : IDalamudPlugin
 
     public void Dispose()
     {
+        daily.Dispose();
         translations?.Dispose();
         session?.Dispose();
         if (ppmonCommand)

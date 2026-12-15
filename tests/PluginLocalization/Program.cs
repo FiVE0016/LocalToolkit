@@ -38,9 +38,27 @@ var log = Mock("Services.IPluginLog", (m, a) =>
     Console.WriteLine(m.Name + " " + string.Join(" ", a.SelectMany(v => v is object?[] arr ? arr : new object?[] { v })));
     return null;
 });
-var fx = Mock("Services.IFramework", (_, _) => null);
+int subscriptions = 0;
+var fx = Mock("Services.IFramework", (m, _) =>
+{
+    if (m.Name == "add_Update") subscriptions++;
+    if (m.Name == "remove_Update") subscriptions--;
+    return null;
+});
 var owned = new Dictionary<Assembly, object>();
-var pi = Mock("IDalamudPluginInterface", (m, a) => m.Name == "GetPlugin" && a[0] is Assembly asm ? owned.GetValueOrDefault(asm) : null);
+var loaded = false;
+var dailyPlugin = Mock("IExposedPlugin", (m, _) => m.Name switch
+{
+    "get_InternalName" => "DailyRoutines", "get_IsLoaded" => loaded, _ => null,
+});
+var exposed = dalamud.GetType("Dalamud.Plugin.IExposedPlugin", true)!;
+var installed = Array.CreateInstance(exposed, 0);
+var pi = Mock("IDalamudPluginInterface", (m, a) => m.Name switch
+{
+    "GetPlugin" when a[0] is Assembly asm => owned.GetValueOrDefault(asm),
+    "get_InstalledPlugins" => installed,
+    _ => null,
+});
 var config = T("Configuration");
 var legacy = Activator.CreateInstance(config)!;
 var version = config.GetProperty("Version")!;
@@ -49,6 +67,46 @@ version.SetValue(legacy, 15);
 boss.SetValue(legacy, false);
 object? saved = null;
 var pref = Activator.CreateInstance(T("ToolboxPreferences"), inst, null, [legacy, new Action<object>(v => saved = v)], null)!;
+var startup = T("DailyStartup");
+IDisposable Start() => (IDisposable)Activator.CreateInstance(startup, inst, null, [pi, fx, pref, log], null)!;
+bool Advance(object instance, long milliseconds)
+{
+    startup.GetMethod("Check", inst)!.Invoke(instance, [milliseconds]);
+    return (bool)startup.GetProperty("Ready", inst)!.GetValue(instance)!;
+}
+void Maintenance(object instance, bool value) => startup.GetMethod("SetMaintenance", inst)!.Invoke(instance, [value]);
+using (var missing = Start())
+{
+    Ensure(!Advance(missing, 0) && Advance(missing, 2_000), "Missing Daily should not block integrations");
+    Maintenance(missing, true);
+    Ensure(Advance(missing, 3_000), "Do not claim to undo active patches");
+}
+using (var paused = Start())
+{
+    Ensure(!Advance(paused, 60_000), "Maintenance must not time out");
+    Maintenance(paused, false);
+    Ensure(!Advance(paused, 61_000) && Advance(paused, 63_000), "Allow registration after maintenance");
+}
+using (var disabled = Start())
+{
+    Ensure(!Advance(disabled, 0), "Allow other plugins time to register");
+    installed = Array.CreateInstance(exposed, 1);
+    installed.SetValue(dailyPlugin, 0);
+    Ensure(!Advance(disabled, 1_000) && !Advance(disabled, 44_000) && Advance(disabled, 45_000), "Bounded wait");
+}
+using (var maintenance = Start())
+{
+    Maintenance(maintenance, true);
+    Ensure(!Advance(maintenance, 0) && !Advance(maintenance, 90_000), "Long installation");
+    Maintenance(maintenance, false);
+    Ensure(!Advance(maintenance, 91_000) && !Advance(maintenance, 103_000), "Premature release after maintenance");
+    loaded = true;
+    Ensure(Advance(maintenance, 103_400), "Still waiting after maintenance");
+}
+var canceled = Start();
+canceled.Dispose();
+Ensure(!Advance(canceled, 60_000) && subscriptions == 0, "Startup subscription leaked");
+Console.WriteLine("PASS Daily startup, late registration, timeout, maintenance and unload");
 var mgrType = T("PluginTranslationManager");
 var update = mgrType.GetMethod("Update", inst)!;
 var next = mgrType.GetField("nextCheck", inst)!;
@@ -58,7 +116,9 @@ using var gui = new TestGui();
 static string Fields(string text) => string.Join("|", Regex.Matches(text, @"\{\d+[^}]*\}").Select(m => m.Value).Order());
 for (int round = 0; round < 2; round++)
 {
-    using var mgr = (IDisposable)Activator.CreateInstance(mgrType, inst, null, [pref, pi, fx, log], null)!;
+    loaded = false;
+    using var daily = Start();
+    using var mgr = (IDisposable)Activator.CreateInstance(mgrType, inst, null, [daily, pref, pi, fx, log], null)!;
     object? Field(object o, string name) => o.GetType().GetField(name, inst)!.GetValue(o);
     var entries = ((IEnumerable)Field(mgr, "entries")!).Cast<object>().ToDictionary(o => (string)Field(o, "Id")!);
     void Tick()
@@ -168,6 +228,12 @@ for (int round = 0; round < 2; round++)
         checks.Add(("WrathCombo", display.Check));
     }
     CheckAll(false);
+    Ensure(!Advance(daily, 0) && !Advance(daily, 12_000), "Daily must finish loading before patching");
+    Tick();
+    Ensure(Field(entries["WrathCombo"], "Translation") == null, "Wrath attached too early");
+    foreach (var row in checks) row.Check(row.Id != "WrathCombo");
+    loaded = true;
+    Ensure(Advance(daily, 12_400), "Daily completed but the adapters did not resume");
     sw.Restart(); Tick(); Console.WriteLine("First scan " + sw.ElapsedMilliseconds + " ms");
     var attached = Field(entries["WrathCombo"], "Translation");
     if (wrath != null)
@@ -198,7 +264,7 @@ for (int round = 0; round < 2; round++)
         disabled.Add(name);
         foreach (var row in checks) row.Check(!disabled.Contains(row.Id));
         Ensure(((HashSet<string>)config.GetProperty("DisabledTranslations")!.GetValue(saved)!).SetEquals(disabled), "independent switches");
-        Ensure((int)version.GetValue(saved)! >= 16 && !(bool)boss.GetValue(saved)! && (int)version.GetValue(legacy)! == 15, "legacy settings");
+        Ensure((int)version.GetValue(saved)! >= 17 && !(bool)boss.GetValue(saved)! && (int)version.GetValue(legacy)! == 15, "legacy settings");
     }
     CheckAll(false);
     foreach (var name in providers.Select(p => p.GetName().Name!)) toggle.Invoke(mgr, [entries[name], true]);
@@ -212,6 +278,7 @@ for (int round = 0; round < 2; round++)
     Ensure(warnings == 0, "Unexpected warning");
     Console.WriteLine($"PASS round {round + 1}: {total} entries, {checks.Count} groups, original languages, independent switches, legacy settings, recheck, restore");
 }
+Ensure(subscriptions == 0, "Update still subscribed after disposal");
 public class Stub : DispatchProxy
 {
     public Func<MethodInfo, object?[], object?> Call = null!;
