@@ -18,7 +18,12 @@ $kit = Resolve-Path .\bin\Release\win-x64\LocalToolkit.dll
 dotnet run --project .\tests\Compatibility -c Release -- $hooks "$boss\BossMod.dll" "$wrath\WrathCombo.dll" "$duty\AutoDuty.dll"
 dotnet run --project .\tests\BossModChinese -c Release -- $hooks $boss $kit
 dotnet run --project .\tests\PluginLocalization -c Release -- $hooks $kit "$wrath\WrathCombo.dll" "$qst\Questionable.dll" "$autoHook\AutoHook.dll" "$panel\CharacterPanelRefined.dll"
+dotnet run --project .\tests\WindowGroups -c Release -- $hooks $kit
 ```
+
+## 窗口组合
+
+测试使用卫月随附的 ImGui，在独立进程中创建模拟窗口，发送给测试窗口的点击和按键不会进入游戏。检查整组关闭与全部解除的确认、取消、Esc、卸载和原有直接关闭行为。窗口测试还覆盖最大化与无边框全屏的四角图标、多个组合、隐藏全部卫月窗口、负坐标工作区、3440×1440 布局和配置重载。测试不创建真实的跨屏系统窗口，实际多屏显示和系统层级仍需在游戏中确认。
 
 ## 战斗协作
 

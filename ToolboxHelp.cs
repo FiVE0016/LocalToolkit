@@ -135,6 +135,8 @@ internal static class ToolboxHelp
             WindowHelpTopics.Grouping,
             WindowHelpTopics.CandidateControls,
             WindowHelpTopics.GroupControls,
+            WindowHelpTopics.ConfirmGroupClose,
+            WindowHelpTopics.HideToCorner,
             WindowHelpTopics.Ordering,
             WindowHelpTopics.ToggleAll,
         ]),

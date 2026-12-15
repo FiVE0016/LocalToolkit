@@ -90,7 +90,16 @@ internal sealed partial class WindowManagerModule
             return;
         }
         if (argument == "diagnose") manager?.StartResizeTrace();
-        else if (argument == "reset") manager?.RestoreAll();
+        else if (argument == "reset")
+        {
+            manager?.RestoreAll();
+            if (config.ConfirmGroupClose && manager is { Ready: true } && config.Groups.Count > 0)
+            {
+                // Show the prompt without reopening the settings tab or expanding its host on cancel.
+                commands.ProcessCommand("/xlui show");
+                return;
+            }
+        }
         else if (argument == "icons") installerIcons.Request();
         else if (argument == "restore")
             foreach (var group in config.Groups) manager?.SetWindowMode(group, GroupWindowMode.Normal);
@@ -126,7 +135,8 @@ internal sealed partial class WindowManagerModule
         var focus = focusRequested;
         focusRequested = false;
         // 启动整理期间本窗口也画到屏幕外：它是组合的成员，不能单独先冒出来。
-        if (manager is { StartupHoldActive: true })
+        if (manager is { StartupHoldActive: true } && config.Groups.Any(group =>
+                group.Members.Any(member => RestoreMatch.WindowKey(member.NativeName).SequenceEqual(RestoreMatch.WindowKey(SettingsWindowName)))))
             ImGui.SetNextWindowPos(new Vector2(-32000, -32000), ImGuiCond.Always);
         if (!BeginSettingsWindow(ref open, focus)) { ImGui.End(); return; }
         try
@@ -216,13 +226,17 @@ internal sealed partial class WindowManagerModule
                 ImGui.SetNextItemWidth(220);
                 if (ImGui.InputText("组合名称", ref title, 80)) { group.Title = title; Save(); }
                 ImGui.TextUnformatted($"{group.Members.Count} 个窗口 · {(group.Collapsed ? "已折叠" : "已展开")}");
-                if (ImGui.SmallButton(group.Collapsed ? "展开" : "折叠")) group.PendingCollapse = !group.Collapsed;
+                var corner = config.HideToCorner && group.WindowMode != GroupWindowMode.Normal;
+                if (ImGui.SmallButton(group.Collapsed ? "展开" : corner ? "隐藏" : "折叠")) group.PendingCollapse = !group.Collapsed;
                 ImGui.SameLine();
                 if (ImGui.SmallButton("收回可见屏幕")) group.PendingRecover = true;
                 ImGui.SameLine();
                 if (ImGui.SmallButton("还原并移除组合")) manager!.Release(group);
-                if (ImGui.SmallButton("最小化")) manager!.Minimize(group);
-                ImGui.SameLine();
+                if (!corner)
+                {
+                    if (ImGui.SmallButton("最小化")) manager!.Minimize(group);
+                    ImGui.SameLine();
+                }
                 if (ImGui.SmallButton("最大化")) manager!.SetWindowMode(group, GroupWindowMode.Maximized);
                 ImGui.SameLine();
                 if (ImGui.SmallButton("无边框全屏")) manager!.SetWindowMode(group, GroupWindowMode.Fullscreen);
@@ -334,6 +348,38 @@ internal sealed partial class WindowManagerModule
         var absorb = config.AbsorbMemberResize;
         if (ImGui.Checkbox("拖动成员窗口右下角时同步调整组合大小", ref absorb)) { config.AbsorbMemberResize = absorb; changed = true; }
         ToolboxHelp.Inline(WindowHelpTopics.ResizeGroup);
+        var confirmClose = config.ConfirmGroupClose;
+        if (ImGui.Checkbox("关闭组合前确认", ref confirmClose)) { config.ConfirmGroupClose = confirmClose; changed = true; }
+        ToolboxHelp.Inline(WindowHelpTopics.ConfirmGroupClose);
+        var hideToCorner = config.HideToCorner;
+        if (ImGui.Checkbox("最大化或全屏时隐藏到屏幕角落", ref hideToCorner))
+        {
+            config.HideToCorner = hideToCorner;
+            changed = true;
+        }
+        ToolboxHelp.Inline(WindowHelpTopics.HideToCorner);
+        if (hideToCorner)
+        {
+            static string CornerName(ExpandButtonCorner corner) => corner switch
+            {
+                ExpandButtonCorner.TopLeft => "左上",
+                ExpandButtonCorner.BottomLeft => "左下",
+                ExpandButtonCorner.BottomRight => "右下",
+                _ => "右上",
+            };
+            ImGui.SetNextItemWidth(ImGui.GetFontSize() * 7);
+            if (ImGui.BeginCombo("展开按钮位置", CornerName(config.ExpandCorner)))
+            {
+                foreach (var corner in Enum.GetValues<ExpandButtonCorner>())
+                {
+                    if (!ImGui.Selectable(CornerName(corner), corner == config.ExpandCorner)) continue;
+                    config.ExpandCorner = corner;
+                    changed = true;
+                }
+                ImGui.EndCombo();
+            }
+            ImGui.TextWrapped("点组合顶部的「隐藏」收起整个组合。点角落图标即可回到原来的显示模式。");
+        }
         var snap = config.SnapOnRelease;
         if (ImGui.Checkbox("组合拖动结束后贴近屏幕边缘", ref snap)) { config.SnapOnRelease = snap; changed = true; }
         ToolboxHelp.Inline(WindowHelpTopics.SnapEdges);

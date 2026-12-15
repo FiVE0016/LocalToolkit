@@ -17,7 +17,10 @@ public sealed class Configuration
     public bool AbsorbMemberResize { get; set; } = true;
     public bool SnapOnRelease { get; set; }
     public float SnapDistance { get; set; } = 10;
+    public bool HideToCorner { get; set; }
+    public ExpandButtonCorner ExpandCorner { get; set; } = ExpandButtonCorner.TopRight;
     public bool LogFrameStats { get; set; }
+    public bool ConfirmGroupClose { get; set; }
     public List<ManagedGroup> Groups { get; set; } = [];
 }
 
@@ -41,6 +44,7 @@ public sealed class ManagedGroup
     /// </summary>
     public bool ManualOrder { get; set; }
     [JsonIgnore] public bool Initialized { get; set; }
+    [JsonIgnore] internal bool CornerButtonVisible { get; set; }
     [JsonIgnore] public bool PendingRecover { get; set; }
     [JsonIgnore] public bool? PendingCollapse { get; set; }
     [JsonIgnore] public ScreenRect? PendingBounds { get; set; }
@@ -62,6 +66,7 @@ public sealed class ManagedGroup
 }
 
 public enum GroupWindowMode { Normal, Maximized, Fullscreen }
+public enum ExpandButtonCorner { TopLeft, BottomLeft, TopRight, BottomRight }
 
 public sealed class ManagedMember
 {

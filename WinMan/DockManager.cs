@@ -11,7 +11,7 @@ using LocalToolkit.WinMan.Core;
 
 namespace LocalToolkit.WinMan;
 
-internal sealed unsafe class DockManager
+internal sealed unsafe partial class DockManager
 {
     private readonly Configuration config;
     private readonly Action save;
@@ -74,6 +74,9 @@ internal sealed unsafe class DockManager
     private bool startupRestoreStarted;
     private DateTime startupHoldDeadline;
     private readonly ConcurrentQueue<Action> actions = new();
+    private ManagedGroup[]? pendingGroupClose;
+    private bool closingAllGroups;
+    private const string GroupClosePopup = "确认解除组合###LocalToolkit.WinMan.ConfirmGroupClose";
     private uint beforeHook, afterHook, endHook;
     private nint contextAddress;
     private volatile bool disposed;
@@ -148,6 +151,11 @@ internal sealed unsafe class DockManager
     public void Minimize(ManagedGroup group) => actions.Enqueue(() =>
     {
         if (!config.Groups.Contains(group)) return;
+        if (config.HideToCorner && group.WindowMode != GroupWindowMode.Normal)
+        {
+            group.PendingCollapse = true;
+            return;
+        }
         SetWindowModeNow(group, GroupWindowMode.Normal);
         group.Collapsed = true;
         group.PendingCollapse = true;
@@ -162,7 +170,7 @@ internal sealed unsafe class DockManager
         if (window.Handle != null) ImGuiP.SetWindowCollapsed(window, false, ImGuiCond.Always);
     });
     public void Import(uint id, ManagedGroup? target = null) => actions.Enqueue(() => ImportNow(id, target));
-    public void Release(ManagedGroup group) => actions.Enqueue(() => ReleaseNow(group, true));
+    public void Release(ManagedGroup group) => actions.Enqueue(() => RequestGroupClose(group));
 
     /// <summary>把单个成员移出组合：窗口放回它自己的位置并重新显示，组合其余成员不受影响。</summary>
     public void RemoveMember(ManagedGroup group, ManagedMember member) => actions.Enqueue(() => RemoveMemberNow(group, member));
@@ -186,7 +194,64 @@ internal sealed unsafe class DockManager
         save();
         log.Information("[窗口管理] 已把「{Title}」移出组合「{Group}」。", MemberTitle(member), group.Title);
     }
-    public void RestoreAll() => actions.Enqueue(() => { foreach (var group in config.Groups.ToArray()) ReleaseNow(group, true); });
+    public void RestoreAll() => actions.Enqueue(() => RequestGroupClose(null));
+
+    private void RequestGroupClose(ManagedGroup? group)
+    {
+        if (pendingGroupClose != null || config.Groups.Count == 0 ||
+            (group != null && !config.Groups.Contains(group))) return;
+
+        // Freeze the exact set shown to the user. A second request cannot widen an open prompt.
+        ManagedGroup[] groups = group == null ? config.Groups.ToArray() : [group];
+        if (!config.ConfirmGroupClose)
+        {
+            foreach (var target in groups) ReleaseNow(target, true);
+            return;
+        }
+        pendingGroupClose = groups;
+        closingAllGroups = group == null;
+        ImGui.OpenPopup(GroupClosePopup, ImGuiPopupFlags.NoOpenOverExistingPopup);
+    }
+
+    // Both OpenPopup and BeginPopupModal run at the same ID level in NewFramePost.
+    // This also works when the toolbox settings window is closed or inside the target group.
+    private void DrawGroupCloseConfirmation()
+    {
+        if (pendingGroupClose is not { } groups) return;
+        var viewport = ImGui.GetMainViewport();
+        ImGui.SetNextWindowPos(viewport.Pos + viewport.Size * 0.5f, ImGuiCond.Appearing, new Vector2(0.5f));
+        var open = true;
+        if (!ImGui.BeginPopupModal(GroupClosePopup, ref open, ImGuiWindowFlags.AlwaysAutoResize |
+                ImGuiWindowFlags.NoSavedSettings | ImGuiWindowFlags.NoDocking | ImGuiWindowFlags.NoCollapse))
+        {
+            pendingGroupClose = null;
+            return;
+        }
+        try
+        {
+            ImGui.PushTextWrapPos(ImGui.GetFontSize() * 23);
+            try
+            {
+                ImGui.TextUnformatted(closingAllGroups
+                    ? $"确定解除全部 {groups.Length} 个组合吗？"
+                    : $"确定解除组合「{groups[0].Title}」吗？");
+                ImGui.TextUnformatted("将删除组合记录，并尝试把成员窗口还原到托管前的布局。");
+            }
+            finally { ImGui.PopTextWrapPos(); }
+            var cancel = ImGui.Button("取消");
+            ImGui.SetItemDefaultFocus();
+            ImGui.SameLine();
+            var confirm = ImGui.Button(closingAllGroups ? "解除全部组合" : "解除组合");
+            cancel |= hidden || !open || ImGui.IsKeyPressed(ImGuiKey.Escape, false);
+            if (!confirm && !cancel) return;
+            pendingGroupClose = null;
+            ImGui.CloseCurrentPopup();
+            if (cancel) return;
+        }
+        finally { ImGui.EndPopup(); }
+        foreach (var target in groups)
+            if (config.Groups.Contains(target)) ReleaseNow(target, true);
+    }
 
     /// <summary>清掉手动排序，回到按窗口标题首字母排序。</summary>
     public void Resort(ManagedGroup group) => actions.Enqueue(() => ResortNow(group));
@@ -373,11 +438,18 @@ internal sealed unsafe class DockManager
         {
             var start = config.LogFrameStats ? Stopwatch.GetTimestamp() : 0;
             while (actions.TryDequeue(out var action)) action();
+            DrawGroupCloseConfirmation();
+            if (config.Groups.Count == 0 && (startupPending || startupHold))
+            {
+                startupHold = startupPending = false;
+                startupMembers.Clear();
+            }
             // 只读诊断：必须放在 DrawGroup / UpdateMemberOpenState 之前。
             // 那两个函数会按窗口 ID 认回窗口，并顺便把成员记录里的名字改成窗口真名；
             // 放在它们后面就看不到「配置里的原名」了，而名字是否一致正是要查的东西。
             startupTrace.Tick(config.Groups);
             startupTrace.DumpUnmanagedWindows(config.Groups, ImGui.GetFrameCount());
+            cornerSlots.Clear();
             // 不再使用 ImGui 停靠：组合窗口自己画标签栏、自己摆放成员窗口。
             foreach (var group in config.Groups.ToArray())
             {
@@ -460,6 +532,26 @@ internal sealed unsafe class DockManager
         }
 
         if (!Enum.IsDefined(group.WindowMode)) group.WindowMode = GroupWindowMode.Normal;
+        if (group.PendingRecover)
+        {
+            group.PendingRecover = false;
+            SetWindowModeNow(group, GroupWindowMode.Normal);
+            var recover = group.PendingBounds ?? group.Bounds;
+            var area = ScreenGeometry.SelectWorkArea(recover, MonitorLayout.WorkAreas());
+            group.PendingBounds = ScreenGeometry.RecoverToWorkArea(recover, area, new Vector2(MinGroupWidth, MinGroupHeight));
+        }
+        // Before setting any next-window state, submit just the small button when hidden.
+        if (config.HideToCorner && group.WindowMode != GroupWindowMode.Normal &&
+            (group.PendingCollapse ?? group.Collapsed))
+        {
+            DrawCornerButton(group);
+            return;
+        }
+        if (group.CornerButtonVisible)
+        {
+            group.CornerButtonVisible = false;
+            group.PendingCollapse ??= false;
+        }
         var fullscreen = group.WindowMode == GroupWindowMode.Fullscreen;
         var style = ImGui.GetStyle();
 
@@ -474,14 +566,6 @@ internal sealed unsafe class DockManager
             ImGui.SetNextWindowPos(group.Bounds.Position, ImGuiCond.Once);
             ImGui.SetNextWindowSize(new Vector2(Math.Max(160, group.Bounds.Width), stripHeight), ImGuiCond.Once);
             ImGui.SetNextWindowCollapsed(group.Collapsed, ImGuiCond.Once);
-        }
-        if (group.PendingRecover)
-        {
-            group.PendingRecover = false;
-            SetWindowModeNow(group, GroupWindowMode.Normal);
-            var recover = group.PendingBounds ?? group.Bounds;
-            var area = ScreenGeometry.SelectWorkArea(recover, MonitorLayout.WorkAreas());
-            group.PendingBounds = ScreenGeometry.RecoverToWorkArea(recover, area, new Vector2(MinGroupWidth, MinGroupHeight));
         }
         if (group.WindowMode != GroupWindowMode.Normal)
         {
@@ -788,7 +872,7 @@ internal sealed unsafe class DockManager
     /// 游戏里用插件管理器重新启用插件时传 false，保持原来的即时显示，避免无故空白几秒。
     /// 这不是「等游戏登录」：不看登录什么时候完成，只看插件构造那一瞬间游戏是否已经登录。
     /// </summary>
-    public void SetStartupHold(bool value) => startupHold = value;
+    public void SetStartupHold(bool value) => startupHold = value && config.Groups.Count > 0;
 
     /// <summary>启动整理期间为真：主菜单不画、成员窗口全部停在屏幕外。</summary>
     public bool StartupHoldActive => startupHold || startupPending;
@@ -1253,8 +1337,9 @@ internal sealed unsafe class DockManager
     {
         // The toolbar remains visible in borderless mode, giving it a reliable exit.
         ImGui.PushID("WindowControls");
-        if (ImGui.SmallButton("-##Minimize")) Minimize(group);
-        if (ImGui.IsItemHovered()) ImGui.SetTooltip("最小化为标题栏");
+        var corner = config.HideToCorner && group.WindowMode != GroupWindowMode.Normal;
+        if (ImGui.SmallButton(corner ? "隐藏##Minimize" : "-##Minimize")) Minimize(group);
+        if (ImGui.IsItemHovered()) ImGui.SetTooltip(corner ? "收起组合，点角落图标展开" : "最小化为标题栏");
         ImGui.SameLine();
         if (ImGui.SmallButton(group.WindowMode == GroupWindowMode.Maximized ? "还原##Maximize" : "[]##Maximize"))
             SetWindowMode(group, group.WindowMode == GroupWindowMode.Maximized ? GroupWindowMode.Normal : GroupWindowMode.Maximized);
