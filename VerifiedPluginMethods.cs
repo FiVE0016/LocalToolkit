@@ -4,7 +4,7 @@ internal static class VerifiedPluginMethods
 {
     internal static readonly HashSet<string> Hashes = new(StringComparer.Ordinal)
     {
-        // BossMod 7.5.8.24
+        // BossMod 7.5.8.24 and 7.5.8.25
         "92FD126D819DFCB763133A9E962FBA8C2020C1078885B4DA2DD92E80CDE3794D", // BossMod.Interfaces.HintExecutor.Execute
         "E7B05EFEAE464B6E3D62370315AFD5738FABB8513187B0CFF97D5DF63C6B5DA6", // BossMod.Interfaces.HintExecutor.SetTarget
         "7D2286CFAF6E6E64738026ABC08EEB562C5E0FE6EE8C7B6A5A2E3BD0BD476E8F", // BossMod.ActionQueue.FindBest

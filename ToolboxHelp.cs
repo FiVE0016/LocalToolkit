@@ -24,7 +24,7 @@ internal static class ToolboxHelp
             "锁定的敌人持续脱战或主目标持续丢失时，自动解除锁定并恢复空目标循环。短暂丢失和其他插件借用目标期间会继续保留记录。",
             "按游戏的取消目标键、点「解除锁定」或输入 /targetpriority release 切回空目标自动循环。Auto-target 可以继续开启。",
         ],
-        Scope: "适用于 PvE。当前适配 WrathCombo 1.0.4.27、1.0.4.29 和 BossMod 7.5.8.5、7.5.8.14、7.5.8.19、7.5.8.23、7.5.8.24 的循环。自动循环遵循原插件的职业、技能、治疗阈值和开打条件。自身技能和范围效果按游戏规则处理。AutoDuty 的部分开怪和交互步骤需要连续选中对象，使用这类路线时请留意其进度。",
+        Scope: "适用于 PvE。当前适配 WrathCombo 1.0.4.27、1.0.4.29 和 BossMod 7.5.8.5、7.5.8.14、7.5.8.19、7.5.8.23、7.5.8.24、7.5.8.25 的循环。自动循环遵循原插件的职业、技能、治疗阈值和开打条件。自身技能和范围效果按游戏规则处理。AutoDuty 的部分开怪和交互步骤需要连续选中对象，使用这类路线时请留意其进度。",
         Commands: ["/targetpriority on", "/targetpriority off", "/targetpriority lock", "/targetpriority release", "/targetpriority status"]);
 
     internal static readonly HelpTopic TargetDeathRelease = new(

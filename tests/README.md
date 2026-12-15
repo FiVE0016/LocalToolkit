@@ -6,7 +6,7 @@
 $launcher = Join-Path $env:APPDATA 'XIVLauncherCN'
 $hooks = Join-Path $launcher 'addon\Hooks\26-12-12-01'
 $plugins = Join-Path $launcher 'installedPlugins'
-$boss = Join-Path $plugins 'BossMod\7.5.8.24'
+$boss = Join-Path $plugins 'BossMod\7.5.8.25'
 $wrath = Join-Path $plugins 'WrathCombo\1.0.4.29'
 $duty = Join-Path $plugins 'AutoDuty\0.0.0.403'
 $env:DALAMUD_HOME = $hooks
@@ -25,4 +25,6 @@ dotnet run --project .\tests\BossModChinese -c Release -- $hooks $boss .\bin\Rel
 
 在工具箱的「维护 → BossMod 中文界面」控制。翻译文件随工具箱打包。labels.json 用于设置、说明和分类，options.json 用于循环选项，screens.json 按方法限制固定文字的替换范围。英文命令、配置键、用户预设及内部页签选择保持原样。未匹配的方法保留英文。
 
-测试会在三个独立的 BossMod 加载环境中检查标签读取、选项显示、配置字段、页签选择及卸载恢复。测试不绘制实际界面。卫月日志中的「BossMod 汉化」记录本次安装和跳过的界面方法数。
+测试会在三个独立的 BossMod 加载环境中检查标签读取、跟随状态文字、选项显示、配置字段、页签选择及卸载恢复。测试不绘制实际界面。卫月日志中的「BossMod 汉化」记录本次安装和跳过的界面方法数。
+
+同一个界面方法存在多个已核对的版本时，可在 screens.json 的同一条记录中用 AlternateHashes 列出其他指纹。只有比较过代码、显示位置和文字用途后才应加入。用 7.5.8.24 和 7.5.8.25 分别跑一次界面测试，确认 AI 跟随状态正常翻译，每版均只安装 80 个界面方法。

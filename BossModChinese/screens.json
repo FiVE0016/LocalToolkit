@@ -592,6 +592,9 @@
     "Type": "BossMod.AI.AIWindow",
     "Method": "DrawStatus",
     "Hash": "97124AD58B784E5D0A6AF04AD2072493F02EBBB4D2122A0315C1E63B342E3EA2",
+    "AlternateHashes": [
+      "3143E3C06BC6F74E6C52FF340393850FF9626E1AAF54C0B82B14558C6C7C5BCA"
+    ],
     "Kind": "Literal",
     "Text": {
       "Not following": "未跟随",

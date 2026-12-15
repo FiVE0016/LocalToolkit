@@ -271,7 +271,7 @@
   "Move towards current target": "向当前目标移动",
   "Print AI status changes to chat": "将 AI 状态变化显示在聊天栏",
   "Custom combos": "自定义连招",
-  "Enable custom combos": "启用自定义连招（7.5.8.24 可能导致热键栏失效）",
+  "Enable custom combos": "启用自定义连招（7.5.8.24 和 7.5.8.25 可能导致热键栏失效）",
   "Miscellaneous settings": "其他设置",
   "Align dash actions with camera direction (Lost Swift, Occult Featherfoot, etc)": "位移技能以镜头朝向为准（如「失传敏捷」「魔猎步」）",
   "Automatically complete QTEs": "自动完成限时按键事件（QTE）",

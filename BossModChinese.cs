@@ -15,10 +15,15 @@ internal sealed class BossModChinese : IDisposable
     private const BindingFlags Members = BindingFlags.Public | BindingFlags.NonPublic |
                                          BindingFlags.Instance | BindingFlags.Static | BindingFlags.DeclaredOnly;
     private const BindingFlags Callback = BindingFlags.NonPublic | BindingFlags.Static;
-    private sealed record Screen(string Type, string Method, string Hash, string Kind, Dictionary<string, string>? Text);
+    private sealed record Screen(string Type, string Method, string Hash, string Kind, Dictionary<string, string>? Text,
+        string[]? AlternateHashes = null);
     private static readonly Dictionary<string, string> Labels = Read<Dictionary<string, string>>("labels");
     private static readonly Dictionary<string, string> Options = Read<Dictionary<string, string>>("options");
     private static readonly Dictionary<string, Screen> Screens = Read<Screen[]>("screens").ToDictionary(s => s.Hash);
+    // A reviewed variant shares its screen's translations and must be queued only once.
+    private static readonly Dictionary<string, string> AlternateKeys = Screens.Values
+        .SelectMany(s => s.AlternateHashes ?? [], (s, alias) => (alias, s.Hash))
+        .ToDictionary(pair => pair.alias, pair => pair.Hash);
     private readonly ToolboxPreferences preferences;
     private readonly IDalamudPluginInterface pi;
     private readonly IFramework framework;
@@ -100,6 +105,12 @@ internal sealed class BossModChinese : IDisposable
         foreach (var screen in Screens.Values) pending.Enqueue(screen);
     }
 
+    private static string ScreenKey(MethodBase method)
+    {
+        var hash = PluginCompatibility.Fingerprint(method);
+        return AlternateKeys.GetValueOrDefault(hash, hash);
+    }
+
     // Bound the amount of work done in a single update when many windows are available.
     private void ApplyBatch()
     {
@@ -113,7 +124,7 @@ internal sealed class BossModChinese : IDisposable
                 IEnumerable<MethodBase> candidates = screen.Method == ".ctor"
                     ? type.GetConstructors(Members).Where(c => !c.IsStatic)
                     : type.GetMethods(Members).Where(m => m.Name == screen.Method && !m.ContainsGenericParameters);
-                var method = candidates.SingleOrDefault(m => PluginCompatibility.Fingerprint(m) == screen.Hash);
+                var method = candidates.SingleOrDefault(m => ScreenKey(m) == screen.Hash);
                 if (method == null) { ++skipped; continue; }
                 var callback = screen.Kind switch
                 {
@@ -177,7 +188,7 @@ internal sealed class BossModChinese : IDisposable
             typeof(BossModChinese).Module, skipVisibility: true);
         var il = method.GetILGenerator();
         il.Emit(OpCodes.Ldarg_0);
-        il.Emit(OpCodes.Ldstr, PluginCompatibility.Fingerprint(original));
+        il.Emit(OpCodes.Ldstr, ScreenKey(original));
         il.Emit(OpCodes.Call, typeof(BossModChinese).GetMethod(nameof(RewriteDisplay), Callback)!);
         il.Emit(OpCodes.Castclass, sequence);
         il.Emit(OpCodes.Ret);

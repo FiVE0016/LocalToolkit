@@ -24,6 +24,12 @@ var failures = 0;
 void Check(bool ok, string label) { Console.WriteLine((ok ? "PASS " : "FAIL ") + label); if (!ok) failures++; }
 var screens = (IDictionary)type.GetField("Screens", Stat)!.GetValue(null)!;
 var labels = (IDictionary)type.GetField("Labels", Stat)!.GetValue(null)!;
+var processor = h.Assembly.GetType("HarmonyLib.PatchProcessor", true)!;
+var current = processor.GetMethod("GetCurrentInstructions", [typeof(MethodBase), typeof(int), typeof(ILGenerator)])!;
+var operand = h.Assembly.GetType("HarmonyLib.CodeInstruction", true)!.GetField("operand")!;
+string[] DisplayStrings(MethodInfo target) =>
+    ((IEnumerable)current.Invoke(null, [target, int.MaxValue, null])!).Cast<object>()
+        .Select(instruction => operand.GetValue(instruction)).OfType<string>().ToArray();
 Console.WriteLine("Screens " + screens.Count + " Labels " + labels.Count);
 for (int round = 0; round < 3; round++)
 {
@@ -37,6 +43,9 @@ for (int round = 0; round < 3; round++)
     string Label() => (string)attr.GetProperty("Label")!.GetValue(cc.GetCustomAttribute(attr)!)!;
     var before = Label();
     Check(before == "Enable custom combos", "original " + before);
+    var status = T("AI.AIWindow").GetMethod("DrawStatus", Inst)!;
+    var originalStatus = DisplayStrings(status);
+    Check(originalStatus.Contains("Not following") && originalStatus.Contains(" goal zone"), "original AI status");
     var watch = Stopwatch.StartNew(); Call("Begin", b); long peak = 0;
     var pending = type.GetField("pending", Inst)!.GetValue(ui)!;
     while ((int)pending.GetType().GetProperty("Count")!.GetValue(pending)! > 0)
@@ -46,6 +55,10 @@ for (int round = 0; round < 3; round++)
     Console.WriteLine("apply " + watch.ElapsedMilliseconds + " ms, max batch " + peak);
     var patches = (IList)type.GetField("patches", Inst)!.GetValue(ui)!;
     Check(patches.Count == screens.Count, "all verified UI targets attached " + patches.Count);
+    var localized = DisplayStrings(status);
+    Check(localized.Contains("未跟随") && localized.Contains("正在跟随 ") && localized.Contains(" 个目标区域") &&
+          localized.Contains("空闲") && !localized.Contains("Not following") && localized.Contains("f0"),
+          "AI status localized with distance format intact");
     Console.WriteLine("current " + Label());
     Check(Label().StartsWith("启用自定义连招"), "field attributes live");
     var assemblyTypes = b.GetTypes().Where(t => t.BaseType?.FullName == "BossMod.ConfigNode").ToList();
@@ -68,6 +81,7 @@ for (int round = 0; round < 3; round++)
     Check(get.Invoke(null, [orig]) == null, "rotation untouched by UI patches");
     watch.Restart(); Call("Detach"); Console.WriteLine("detach " + watch.ElapsedMilliseconds + " ms");
     Check(Label() == before && patches.Count == 0, "English after unload");
+    Check(DisplayStrings(status).SequenceEqual(originalStatus), "original AI status restored after unload");
     sub.Unload();
 }
 ((IDisposable)ui).Dispose();
@@ -81,4 +95,3 @@ public class Proxy : DispatchProxy
         return null;
     }
 }
-
