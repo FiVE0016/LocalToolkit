@@ -48,10 +48,8 @@ internal sealed unsafe partial class DockManager
     /// <summary>守卫纠正之后静默一小段时间，避免和用户拖动、和其它纠正逻辑互相拉扯。</summary>
     private DateTime guardQuietUntil;
 
-    /// <summary>Debug 窗口只解释一次，避免每帧刷日志。</summary>
-    private bool debugWindowLogged;
-    /// <summary>Debug 窗口被重新放出来后再次隐藏的上次日志时间，限流用。</summary>
-    private DateTime lastDebugRespawnLog;
+    // 本帧已摆好位置并允许显示的成员。原插件可能在布局之后才第一次提交窗口。
+    private readonly HashSet<ManagedMember> presentedMembers = [];
     private const string AiWindowId = "###AI debug window";
     private long nextAiTitleRead;
     private (string? Title, bool? Running) aiTitle;
@@ -66,7 +64,7 @@ internal sealed unsafe partial class DockManager
     /// 「先出来两个、两秒多之后其余的一起出来」。实测数据：主菜单和选中成员在 1.04 秒可见，
     /// 其余 8 个在 3.49 秒一起可见，差 2448 毫秒，差额正是「恢复动作要等成员插件加载」那一段。
     ///
-    /// 现在改成从插件构造的第一帧就按住：主菜单不画、全部成员挪到屏幕外，
+    /// 现在改成从插件构造的第一帧就按住：主菜单不画、成员暂不显示，
     /// 直到恢复动作做完并且这次要恢复的窗口都真实渲染过，才一次性全部放出来。
     /// 游戏中重新启用插件（加载时已经登录）不走这条路径，保持原来的即时显示。
     /// </summary>
@@ -197,8 +195,6 @@ internal sealed unsafe partial class DockManager
             ImGuiP.SetWindowPos(window, member.OriginalBounds.Position, ImGuiCond.Always);
             ImGuiP.SetWindowSize(window, member.OriginalBounds.Size, ImGuiCond.Always);
             ImGuiP.SetWindowCollapsed(window, member.OriginalCollapsed, ImGuiCond.Always);
-            window.Handle->Hidden = 0;
-            PlatformWindow.SetVisible(window, true);
         }
         if (group.SelectedMemberId == member.WindowId)
             group.SelectedMemberId = group.Members.Count > 0 ? group.Members[0].WindowId : 0;
@@ -419,8 +415,6 @@ internal sealed unsafe partial class DockManager
             dispatcher.MarkRenderThread();
             resizeTrace.Capture("before", resizeGuard.SuppressedRequests);
             resizeGuard.Process(context, config.GuardResizeFeedback);
-            // 提前把 Debug 窗口藏掉：NewFramePre 时窗口列表还是上一帧的，此刻标 Hidden，本帧 Begin 时它就不会再渲染成灰方块。
-            HideDebugWindow();
             var io = ImGui.GetIO();
             io.ConfigDockingWithShift = appliedShift = config.ShiftToDock;
             io.ConfigViewportsNoAutoMerge = appliedSeparate = config.SeparateViewports;
@@ -439,7 +433,13 @@ internal sealed unsafe partial class DockManager
     private void EndFrame(ImGuiContext* context, ImGuiContextHook* hook)
     {
         if (disposed || Error != null || (nint)context != contextAddress) return;
-        resizeTrace.Capture("end", resizeGuard.SuppressedRequests);
+        try
+        {
+            if (IsUnloading()) return;
+            ApplyMemberVisibility(context);
+            resizeTrace.Capture("end", resizeGuard.SuppressedRequests);
+        }
+        catch (Exception ex) { Fail(ex); }
     }
 
     private void AfterFrame(ImGuiContext* context, ImGuiContextHook* hook)
@@ -464,13 +464,9 @@ internal sealed unsafe partial class DockManager
             startupTrace.DumpUnmanagedWindows(config.Groups, ImGui.GetFrameCount());
             cornerSlots.Clear();
             // 不再使用 ImGui 停靠：组合窗口自己画标签栏、自己摆放成员窗口。
-            foreach (var group in config.Groups.ToArray())
-            {
-                if (hidden) { HideMembers(group); continue; }
-                DrawGroup(group);
-            }
-            // ImGui 自己的 Debug 窗口（开发者模式下会被创建）不属于任何插件，藏掉，否则显示成一块灰方块。
-            HideDebugWindow();
+            presentedMembers.Clear();
+            if (!hidden)
+                foreach (var group in config.Groups.ToArray()) DrawGroup(group);
             // 启动整理、登出和全局隐藏期间不能靠窗口缺席推断关闭。
             if (!hidden && !startupHold && !startupPending && !LoggingOut && !IsUnloading()) UpdateMemberOpenState();
             if (memberDataChanged)
@@ -525,7 +521,7 @@ internal sealed unsafe partial class DockManager
 
     private void DrawGroup(ManagedGroup group)
     {
-        // 启动阶段：组合主菜单也不画，成员窗口先停在屏幕外真实渲染；
+        // 启动阶段：组合主菜单也不画，仍让各插件提交窗口；
         // 等这次恢复的成员都画过一帧后，同一帧把组合和全部窗口一起放出来。
         // 不用固定秒数，判定依据是「窗口真的渲染过没有」。
         // 启动闸门：从插件构造的第一帧起就按住整个组合，直到「恢复动作做完」并且
@@ -534,7 +530,7 @@ internal sealed unsafe partial class DockManager
         {
             if (!StartupGateOpen())
             {
-                ParkMembersForStartup(group);
+                ObserveStartupMembers(group);
                 return;
             }
             startupHold = false;
@@ -658,7 +654,6 @@ internal sealed unsafe partial class DockManager
             else
             {
                 // 折叠或被隐藏时，成员窗口也不能留在屏幕上。
-                HideMembers(group);
                 tabDrag.Reset();
             }
             var moving = ImGui.GetCurrentContext().MovingWindow;
@@ -887,7 +882,7 @@ internal sealed unsafe partial class DockManager
     /// </summary>
     public void SetStartupHold(bool value) => startupHold = value && config.Groups.Count > 0;
 
-    /// <summary>启动整理期间为真：主菜单不画、成员窗口全部停在屏幕外。</summary>
+    /// <summary>启动整理期间为真：主菜单不画、成员窗口在帧末隐藏。</summary>
     public bool StartupHoldActive => startupHold || startupPending;
 
     /// <summary>启动闸门能不能开了：能就一次性显示，不能就继续按住并等下一次检查。</summary>
@@ -974,40 +969,48 @@ internal sealed unsafe partial class DockManager
         log.Information("[窗口守卫] 组合{Reason}，已拉回：{From} → {To}", reason, FormatRect(current), FormatRect(recovered));
     }
 
-    /// <summary>
-    /// 把 ImGui 自己的 Debug 窗口藏起来。
-    ///
-    /// 卫月开着开发者模式（DevMode）时会把它创建出来，显示成一块能拖动的灰方块，
-    /// 位置记在 dalamudUI.ini 的 [Window][Debug##Default]，不属于任何插件，
-    /// 所以本插件原有的「隐藏成员窗口」逻辑管不到它。
-    /// 每帧设一次 Hidden：ImGui 内部可能把它重置回来。
-    /// </summary>
-    private void HideDebugWindow()
+    // 原插件在 NewFramePost 之后调用 Begin，会重算 Hidden，并把越界的窗口拉回到
+    // 露出缩放角的位置。EndFramePre 时插件逻辑已经执行，绘制和平台窗口列表尚未生成。
+    // 下一次 Begin 自行恢复标志，无须改坐标或直接操作系统窗口。
+    private void ApplyMemberVisibility(ImGuiContext* context)
     {
-        var window = ImGuiP.FindWindowByName("Debug##Default");
-        if (window.Handle == null) return;
-        // 被我们藏过、却又被重置回来，说明有东西把它重新放出来了。
-        var respawned = window.Handle->Hidden == 0;
-        window.Handle->Hidden = 1;
-        ImGui.SetWindowPos("Debug##Default", new Vector2(-32000, -32000), ImGuiCond.Always);
-        PlatformWindow.SetVisible(window, false);
-        if (!debugWindowLogged)
+        foreach (var group in config.Groups)
+        foreach (var member in group.Members)
         {
-            debugWindowLogged = true;
-            log.Information("[窗口守卫] 已隐藏 ImGui 的 Debug 窗口（开发者模式产生的那块灰方块）。");
-            return;
+            if (!hidden && presentedMembers.Contains(member)) continue;
+            var window = ResolveWindow(member);
+            if (window.Handle == null || !window.Active || window.LastFrameActive != context->FrameCount) continue;
+            HideForThisFrame(context, window);
         }
-        if (respawned && DateTime.UtcNow - lastDebugRespawnLog > TimeSpan.FromSeconds(60))
+
+        // 仅处理 ImGui 隐式创建的兜底窗口，不按尺寸或位置猜测其他窗口的用途。
+        var fallback = ImGuiP.FindWindowByName("Debug##Default");
+        if (fallback.Handle != null && fallback.IsFallbackWindow && fallback.Active)
+            HideForThisFrame(context, fallback);
+    }
+
+    private static void HideForThisFrame(ImGuiContext* context, ImGuiWindowPtr window)
+    {
+        window.Handle->Hidden = 1;
+        window.Handle->Flags |= ImGuiWindowFlags.NoInputs;
+        if (context->ActiveIdWindow == window.Handle && context->ActiveId != 0) ImGuiP.ClearActiveID();
+        if (context->HoveredWindow == window.Handle) context->HoveredWindow = null;
+        if (context->HoveredWindowUnderMovingWindow == window.Handle) context->HoveredWindowUnderMovingWindow = null;
+        // 子窗口有独立的命中区域。弹窗和提示框保留原有行为。
+        var children = window.Handle->DC.ChildWindows;
+        for (var i = 0; i < children.Size; i++)
         {
-            lastDebugRespawnLog = DateTime.UtcNow;
-            log.Information("[窗口守卫] ImGui 的 Debug 窗口再次出现，已重新隐藏。");
+            ImGuiWindowPtr child = children[i];
+            if (child.Handle == null || !child.Active || child.ParentWindow.Handle != window.Handle ||
+                (child.Flags & (ImGuiWindowFlags.Popup | ImGuiWindowFlags.Tooltip | ImGuiWindowFlags.Modal)) != 0) continue;
+            HideForThisFrame(context, child);
         }
     }
 
-    /// <summary>把选中的成员窗口摆到内容区，其余移到屏幕外并隐藏。</summary>
+    /// <summary>将选中成员摆到内容区，其余成员在帧末隐藏。</summary>
     private void LayoutMembers(ManagedGroup group, Vector2 min, Vector2 size)
     {
-        if (size.X < 1 || size.Y < 1) { HideMembers(group); return; }
+        if (size.X < 1 || size.Y < 1) return;
         foreach (var member in group.Members)
         {
             if (!member.RestoreOnStartup) continue;
@@ -1063,17 +1066,11 @@ internal sealed unsafe partial class DockManager
                 {
                     group.GrowPendingFrames = 0;
                 }
-                window.Handle->Hidden = 0;
-                // 选中的成员必须把系统窗口放出来（可能上一帧刚被 HideOne 藏掉）。
-                PlatformWindow.SetVisible(window, true);
+                presentedMembers.Add(member);
                 // 诊断用：把「我们要求的尺寸」和「窗口实际尺寸」都记下来，
                 // 用来判断某些窗口（例如 Dalamud 设置）是不是被它自己的 SetNextWindowSize 覆盖了。
                 if (config.LogFrameStats)
                     memberSizeInfo = $"选中成员「{MemberTitle(member)}」期望 {target.X:F0}×{target.Y:F0}，实际 {actualNow.X:F0}×{actualNow.Y:F0}";
-            }
-            else
-            {
-                HideOne(member, window);
             }
         }
     }
@@ -1131,23 +1128,6 @@ internal sealed unsafe partial class DockManager
         return true;
     }
 
-    private void HideMembers(ManagedGroup group)
-    {
-        foreach (var member in group.Members)
-        {
-            if (!member.RestoreOnStartup) continue;
-            var window = ResolveWindow(member);
-            if (window.Handle == null) continue;
-            HideOne(member, window);
-        }
-    }
-
-    /// <summary>
-    /// 隐藏一个成员窗口：移到屏幕外。
-    /// BossMod 的 AI 逻辑跑在 UI 绘制回调里（TickService.Update 挂在 UiBuilder.OnDraw 下），
-    /// 把窗口标记成 Hidden 会让它的绘制函数提前返回，AI 跟随就停了；所以对这类窗口只挪位置、
-    /// 不设 Hidden，让它在屏幕外继续运算，画面上看不到。
-    /// </summary>
     /// <summary>启动阶段是否所有成员窗口都已经真实渲染过至少一帧。超时只作安全网，不是主要依据。</summary>
     private bool StartupReady()
     {
@@ -1173,8 +1153,8 @@ internal sealed unsafe partial class DockManager
         return false;
     }
 
-    /// <summary>启动等待期间把成员窗口停到屏幕外，但不设 Hidden（设了窗口就不渲染，判断不出是否画过一帧）。</summary>
-    private void ParkMembersForStartup(ManagedGroup group)
+    /// <summary>等待插件首次提交窗口，隐藏期间也照常记录。</summary>
+    private void ObserveStartupMembers(ManagedGroup group)
     {
         var frame = ImGui.GetFrameCount();
         foreach (var member in group.Members)
@@ -1184,35 +1164,7 @@ internal sealed unsafe partial class DockManager
             if (window.Handle == null) continue;
             if (WasRecentlyRendered(window, frame))
                 memberDataChanged |= member.ObserveRender(true, frame, ImGui.GetTime());
-            ImGui.SetWindowPos(member.NativeName, new Vector2(-32000, -32000), ImGuiCond.Always);
-            window.Handle->Hidden = 0;
-            // 启动等待期间仍要渲染（用来判断「画过一帧没有」），但系统窗口先藏掉，
-            // 免得 ImGui 把它归位到屏幕角落露出一块。
-            if (!KeepsRunningWhenHidden(member)) PlatformWindow.SetVisible(window, false);
         }
-    }
-
-    private static void HideOne(ManagedMember member, ImGuiWindowPtr window)
-    {
-        ImGui.SetWindowPos(member.NativeName, new Vector2(-32000, -32000), ImGuiCond.Always);
-        if (KeepsRunningWhenHidden(member))
-        {
-            // BossMod 这类窗口的逻辑挂在 UI 绘制回调里，既要继续绘制、也不能动它的系统窗口。
-            window.Handle->Hidden = 0;
-            return;
-        }
-        window.Handle->Hidden = 1;
-        // 只挪位置不够：ImGui 会把推远的窗口归位到「右下角离屏幕左上角 19 像素」的地方，
-        // 露出一小块灰块，而且它还是独立的系统窗口，能被拖动放大。
-        // 直接把系统窗口藏掉，才会彻底消失、也拉不动。
-        PlatformWindow.SetVisible(window, false);
-    }
-
-    /// <summary>窗口隐藏后仍需继续执行插件逻辑的窗口（逻辑挂在 UI 绘制回调里的插件）。</summary>
-    private static bool KeepsRunningWhenHidden(ManagedMember member)
-    {
-        if (string.Equals(member.OwnerInternalName, "BossMod", StringComparison.OrdinalIgnoreCase)) return true;
-        return member.NativeName.Contains("BossMod", StringComparison.OrdinalIgnoreCase);
     }
 
     internal static string MemberTitle(ManagedMember member)
@@ -1543,10 +1495,6 @@ internal sealed unsafe partial class DockManager
             {
                 var window = ResolveWindow(member);
                 ImGuiP.DockBuilderDockWindow(window.Handle != null ? Name(window) : member.NativeName, restoredNode);
-                // 解除托管后窗口归它自己管，必须把之前藏掉的系统窗口放出来，否则会留下看不见的窗口。
-                if (window.Handle == null) continue;
-                window.Handle->Hidden = 0;
-                PlatformWindow.SetVisible(window, true);
             }
             ImGuiP.DockBuilderFinish(restoredNode);
         }
@@ -1560,9 +1508,6 @@ internal sealed unsafe partial class DockManager
             ImGuiP.SetWindowPos(window, member.OriginalBounds.Position, ImGuiCond.Always);
             ImGuiP.SetWindowSize(window, member.OriginalBounds.Size, ImGuiCond.Always);
             ImGuiP.SetWindowCollapsed(window, member.OriginalCollapsed, ImGuiCond.Always);
-            // 同上：解除托管要把藏掉的系统窗口放出来。
-            window.Handle->Hidden = 0;
-            PlatformWindow.SetVisible(window, true);
         }
         foreach (var member in group.Members) { member.Attached = false; member.UndockedFrames = 0; }
         group.Initialized = false;

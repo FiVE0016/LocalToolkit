@@ -414,6 +414,9 @@ internal static unsafe partial class Program
             Test();
             CreateManager();
             TestShutdown();
+            CreateManager();
+            TestHiddenWindows();
+            TestSeparateViewports(CreateManager);
             Console.WriteLine($"Success: {passes} cases. No game process, platform window, or file-backed layout.");
             return 0;
         }

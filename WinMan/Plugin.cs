@@ -139,10 +139,6 @@ internal sealed partial class WindowManagerModule
         if (!open) return;
         var focus = focusRequested;
         focusRequested = false;
-        // 启动整理期间本窗口也画到屏幕外：它是组合的成员，不能单独先冒出来。
-        if (manager is { StartupHoldActive: true } && config.Groups.Any(group =>
-                group.Members.Any(member => RestoreMatch.WindowKey(member.NativeName).SequenceEqual(RestoreMatch.WindowKey(SettingsWindowName)))))
-            ImGui.SetNextWindowPos(new Vector2(-32000, -32000), ImGuiCond.Always);
         if (!BeginSettingsWindow(ref open, focus)) { ImGui.End(); return; }
         try
         {

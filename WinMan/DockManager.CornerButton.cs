@@ -19,7 +19,6 @@ internal sealed unsafe partial class DockManager
         group.WasMoving = false;
         group.Dirty = false;
         if (tabDragGroupId == group.Id) tabDrag.Reset();
-        HideMembers(group);
         if (changed) save();
 
         // Even a borderless group needs a reachable button when the taskbar is visible.
