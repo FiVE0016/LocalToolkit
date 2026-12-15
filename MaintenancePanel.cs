@@ -70,6 +70,7 @@ internal static class MaintenancePanel
                     var singleTarget = wrathTankTarget.ManualSingleTargetOnly;
                     if (ImGui.Checkbox("让 WrathCombo 对锁定目标使用单体循环", ref singleTarget))
                         wrathTankTarget.SetManualSingleTargetOnly(singleTarget);
+                    ToolboxHelp.Inline(ToolboxHelp.SingleTarget);
                 }
                 if (ImGui.Button("锁定当前目标"))
                     targetPriority.LockCurrent();
@@ -107,6 +108,7 @@ internal static class MaintenancePanel
             var enterDuty = playerUtility.AutoTankStance;
             if (ImGui.Checkbox("坦克进入 PvE 副本时自动开盾姿", ref enterDuty))
                 playerUtility.SetAutoTankStance(enterDuty);
+            ToolboxHelp.Inline(ToolboxHelp.StanceSprint);
             var sprint = playerUtility.AutoSprint;
             if (ImGui.Checkbox("PvE 冲刺可用时自动使用", ref sprint))
                 playerUtility.SetAutoSprint(sprint);
@@ -117,14 +119,15 @@ internal static class MaintenancePanel
             ImGui.EndDisabled();
         }
 
-        if (ImGui.CollapsingHeader("辅助无敌"))
+        if (ImGui.CollapsingHeader("保留坦克无敌"))
         {
             if (targetPriority != null)
             {
                 var reserve = targetPriority.ReserveTankInvulnerability;
                 if (ImGui.Checkbox("把四坦无敌留给手动施放", ref reserve))
                     targetPriority.SetReserveTankInvulnerability(reserve);
-                ImGui.TextWrapped("适用于已适配的 WrathCombo 和 BossMod 自动循环。自动救命需要结算前可确认的致死伤害数据。");
+                ToolboxHelp.Inline(ToolboxHelp.ReserveInvulnerability);
+                ImGui.TextWrapped("只拦截下方已接入的自动循环。工具箱不会预测致死伤害或自动开无敌，请自行判断施放时机。");
                 if (reserve)
                 {
                     var wrathStatus = wrathTankTarget?.TankInvulnerabilityProtectionReady == true ? "已接入" : "未接入";
@@ -134,7 +137,7 @@ internal static class MaintenancePanel
             }
             else
             {
-                ImGui.TextWrapped("辅助无敌未加载，请查看卫月日志。");
+                ImGui.TextWrapped("保留坦克无敌未加载，请查看卫月日志。");
             }
         }
 
@@ -180,7 +183,8 @@ internal static class MaintenancePanel
                 adapter.SetTwoEnemyMode(TwoEnemySingleTargetMode.LowestHp);
             ImGui.EndCombo();
         }
-        ImGui.TextWrapped("WrathCombo 自动循环只统计可攻击且非无敌的敌人。坦克还需确认两只怪的仇恨都在自己身上。");
+        ToolboxHelp.Inline(ToolboxHelp.TwoEnemies);
+        ImGui.TextWrapped("WrathCombo 自动选敌时，候选必须连续 5 秒只有同两只敌人。坦克还需同时拉稳两只。手动锁定优先。");
     }
 
     internal static void DrawItems(AutoPotionModule? autoPotion, GlamourOutfitModule? glamourOutfits,
@@ -193,10 +197,11 @@ internal static class MaintenancePanel
                 var enabled = autoPotion.Enabled;
                 if (ImGui.Checkbox("缺血时自动使用恢复药", ref enabled))
                     autoPotion.SetEnabled(enabled);
+                ToolboxHelp.Inline(MaintenanceHelpTopics.Potions);
                 var dutyOnly = autoPotion.DutyOnly;
                 if (ImGui.Checkbox("仅限副本内自动喝药", ref dutyOnly))
                     autoPotion.SetDutyOnly(dutyOnly);
-                ImGui.TextWrapped($"优先用能回满的最小剂量，无药能回满时用当前回血最多的。至少利用 {AutoPotionPlanner.MinimumUsefulPercent}% 药效，同等回血优先普通品质。");
+                ImGui.TextWrapped($"缺少的 HP 达到单瓶预计回复量的 {AutoPotionPlanner.MinimumUsefulPercent}% 才考虑这瓶药。优先选能回满且溢出最少的药，否则选回复量最大的药。脱战后也可能使用。");
             }
             else
             {
@@ -211,8 +216,9 @@ internal static class MaintenancePanel
                 var enabled = outfits.Enabled;
                 if (ImGui.Checkbox("打开投影柜时自动整理", ref enabled))
                     outfits.SetEnabled(enabled);
-                ImGui.TextWrapped("只把无法放进收藏柜的装备收纳成投影套装，包括补齐已有套装。每件收纳消耗一个幻象棱晶。");
-                ImGui.TextWrapped("已在投影柜里、能放进收藏柜的装备会自动取出，包括套装中的可收藏部件。");
+                ToolboxHelp.Inline(MaintenanceHelpTopics.Dresser);
+                ImGui.TextWrapped("先尝试把可收藏的散件和套装部件取回背包。要收藏这些装备，还需另开收藏柜。");
+                ImGui.TextWrapped("再用背包中符合条件、不可收藏的部件新建或补齐投影套装。每件消耗一个幻象棱晶。");
                 ImGui.TextWrapped(outfits.Status);
             }
             else
@@ -228,12 +234,13 @@ internal static class MaintenancePanel
                 var enabled = cabinet.Enabled;
                 if (ImGui.Checkbox("打开收藏柜时自动收藏", ref enabled))
                     cabinet.SetEnabled(enabled);
+                ToolboxHelp.Inline(MaintenanceHelpTopics.Cabinet);
                 var includeModified = cabinet.IncludeModified;
                 ImGui.BeginDisabled(!enabled);
                 if (ImGui.Checkbox("也收藏会清除装备附加状态的物品", ref includeModified))
                     cabinet.SetIncludeModified(includeModified);
                 ImGui.EndDisabled();
-                ImGui.TextWrapped("收藏会清除染色、投影、魔晶石、队徽和精炼度。会跳过职业装备套装中登记的装备。");
+                ImGui.TextWrapped("默认跳过附带状态的装备。勾选第二项后，收藏可能清除染色、投影、魔晶石、队徽和精炼度。已装备或登记在职业套装中的装备仍会跳过。");
                 ImGui.TextWrapped(cabinet.Status);
             }
             else
@@ -252,11 +259,12 @@ internal static class MaintenancePanel
             if (session != null)
             {
                 var skipIntro = session.SkipIntro;
-                if (ImGui.Checkbox("启动时跳过开屏并进入选角界面", ref skipIntro))
+                if (ImGui.Checkbox("启动时尝试跳过开屏并点击「开始」", ref skipIntro))
                     session.SetSkipIntro(skipIntro);
+                ToolboxHelp.Inline(MaintenanceHelpTopics.Session);
                 ImGui.TextWrapped("仅在游戏启动时操作一次，保留选角和登录提示。按住 Shift 可临时跳过自动操作。");
                 var skipCountdown = session.SkipCountdown;
-                if (ImGui.Checkbox("确认退出游戏后跳过 20 秒倒计时", ref skipCountdown))
+                if (ImGui.Checkbox("确认退出游戏后尝试跳过倒计时", ref skipCountdown))
                     session.SetSkipCountdown(skipCountdown);
                 ImGui.TextWrapped("保留退出确认。返回标题画面、战斗中、副本内和排队时沿用原流程。");
                 ImGui.TextWrapped(session.Status);
@@ -268,8 +276,10 @@ internal static class MaintenancePanel
         if (idle != null && ImGui.CollapsingHeader("防挂机登出"))
         {
             var enabled = idle.Enabled;
-            if (ImGui.Checkbox("长时间无输入时重置游戏闲置计时", ref enabled))
+            if (ImGui.Checkbox("闲置时向游戏窗口短按左 Ctrl", ref enabled))
                 idle.SetEnabled(enabled);
+            ToolboxHelp.Inline(MaintenanceHelpTopics.Idle);
+            ImGui.TextWrapped("尝试减少闲置登出。模拟按键可能影响同时按下的快捷键。");
         }
 
         if (ImGui.CollapsingHeader("插件图标"))

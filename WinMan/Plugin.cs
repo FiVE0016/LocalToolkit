@@ -8,7 +8,7 @@ namespace LocalToolkit.WinMan;
 
 internal sealed partial class WindowManagerModule
 {
-    internal const string SettingsWindowName = "多屏窗口管理###LocalToolkit.WinMan.Settings";
+    internal const string SettingsWindowName = "自用工具箱###LocalToolkit.WinMan.Settings";
     private readonly IDalamudPluginInterface pi;
     private readonly ICommandManager commands;
     private readonly IPluginLog log;
@@ -56,7 +56,7 @@ internal sealed partial class WindowManagerModule
         // 启动闸门：只有「插件加载时游戏还没登录」（正常启动游戏）才启用「等齐再一起显示」。
         // 游戏中用插件管理器重新启用插件时不启用，保持原来的即时显示，避免无故空白几秒。
         manager?.SetStartupHold(pluginClientState is null || !pluginClientState.IsLoggedIn);
-        commands.AddHandler("/windowfix", new CommandInfo(OnCommand) { HelpMessage = "打开多屏窗口管理。toggleall 切换全部卫月窗口显示；hideall 隐藏；showall 显示；restore 恢复组合尺寸；reset 解除全部组合；icons 重新读取安装器本地图标。" });
+        commands.AddHandler("/windowfix", new CommandInfo(OnCommand) { HelpMessage = "打开自用工具箱。hideall、showall、toggleall 控制全部卫月窗口。restore 还原组合尺寸，reset 解除全部组合。diagnose 记录缩放诊断，icons 重读开发插件图标。" });
         pi.UiBuilder.Draw += Draw;
         pi.UiBuilder.OpenMainUi += Show;
         pi.UiBuilder.OpenConfigUi += Show;
@@ -136,7 +136,7 @@ internal sealed partial class WindowManagerModule
             if (windowError != null)
             {
                 ImGui.TextWrapped(windowError);
-                ImGui.TextWrapped("管理功能未运行。请保留此信息，并停用插件后反馈。");
+                ImGui.TextWrapped("窗口管理未就绪。下方其他页面仍可查看，请结合卫月日志检查各项状态。");
             }
             else if (!windowManagerReady)
             {
@@ -145,11 +145,11 @@ internal sealed partial class WindowManagerModule
             if (windowManagerReady)
             {
                 if (commandNotice != null) ImGui.TextWrapped(commandNotice);
-                ImGui.TextWrapped("输入 /windowfix 可重新打开管理窗口，并切回它所在的选项卡。");
+                ImGui.TextWrapped("输入 /windowfix 重新打开工具箱。已加入组合时，如未显示，请点「自用工具箱」标签。");
                 if (ImGui.Button("隐藏全部卫月窗口")) commands.ProcessCommand("/xlui hide");
                 ToolboxHelp.Inline(WindowHelpTopics.ToggleAll);
                 if ((ImGui.GetIO().ConfigFlags & ImGuiConfigFlags.DockingEnable) == 0)
-                    ImGui.TextWrapped("请在卫月设置中开启窗口停靠；组合功能需要此选项。");
+                    ImGui.TextWrapped("卫月原生停靠已关闭。仍可在「窗口与组合」中托管符合条件的窗口。");
                 if ((ImGui.GetIO().ConfigFlags & ImGuiConfigFlags.ViewportsEnable) == 0)
                     ImGui.TextWrapped("跨屏窗口当前未生效。请确认卫月已允许窗口移出游戏，且游戏使用窗口化或无边框模式。");
             }
@@ -279,7 +279,7 @@ internal sealed partial class WindowManagerModule
             ImGui.Separator();
             if (ImGui.Button("还原全部组合")) manager!.RestoreAll();
             ToolboxHelp.Inline(WindowHelpTopics.GroupControls);
-            ImGui.TextWrapped("关闭组合右上角的 × 也会把其中窗口放回原处。直接拖出某个选项卡后，不会被自动抓回。");
+            ImGui.TextWrapped("要移出单个窗口，请在「组合中的窗口」点「移出组合」。关闭组合右上角的 × 会解除整个组合。");
         }
     }
 
@@ -483,7 +483,7 @@ internal sealed partial class WindowManagerModule
             finally { ImGui.PopID(); }
         }
         ImGui.Separator();
-        ImGui.TextWrapped("调整后立即生效，标签栏顺序会马上跟着变。也可以直接在游戏里按住标签左右拖动来换位。");
+        ImGui.TextWrapped("可在组合顶部左右拖动标签。如果拖动没有生效，请使用这里的「上移」和「下移」。");
     }
 
     public void Dispose()

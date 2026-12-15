@@ -137,7 +137,8 @@ internal sealed unsafe class DockManager
         endHook = ImGuiP.AddContextHook(context, ref end);
         windowClose?.Initialize(contextAddress);
         if (windowClose?.Ready == true) log.Information("多屏窗口管理的成员关闭按钮已就绪。");
-        log.Information("多屏窗口管理已准备：Dalamud 15.0.3.8 / ImGui 1.88；未修改框架文件。");
+        log.Information("多屏窗口管理已准备，Dalamud {DalamudVersion} / ImGui {ImGuiVersion}。",
+            typeof(IDalamudPlugin).Assembly.GetName().Version?.ToString() ?? "unknown", imguiVersion);
     }
 
     public void SetHidden(bool value) => hidden = value;

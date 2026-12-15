@@ -2,9 +2,10 @@
   "Author": "Local",
   "Name": "自用工具箱",
   "InternalName": "LocalToolkit",
-  "AssemblyVersion": "1.0.10.19",
-  "Punchline": "插件汉化、多屏窗口管理、战斗协作与道具收纳。",
-  "Description": "输入 /windowfix 打开工具箱。在「插件汉化」管理 BossMod 中文界面及其他插件的简中补译。另有窗口组合、战斗协作、道具收纳和维护功能。命令：/ppmon、/repoauto、/squadronhide、/iconfix。",
+  "AssemblyVersion": "1.0.10.20",
+  "RepoUrl": "https://github.com/FiVE0016/LocalToolkit",
+  "Punchline": "把常用插件窗口放进同一组，管理中文补译、战斗协作和装备收纳。",
+  "Description": "输入 /windowfix 打开自用工具箱，在「使用说明」查看条件与命令。\n\n窗口　将支持的卫月窗口组合为标签页，跨屏摆放、排序并恢复布局。\n汉化　管理 BossMod 界面汉化，补充 WrathCombo、QST、AutoHook 和 Character Panel Refined 的简体中文。\n战斗　协调已启用的 WrathCombo、BossMod 循环，支持手动目标优先、收刀暂停和移动时推迟读条。可另开进本盾姿与自动冲刺。\n道具　按缺血量选用恢复药。分别打开投影柜和收藏柜后，按设置整理套装和收藏装备。\n维护　跳过开屏及符合条件的退出读秒，重试失败仓库、补图标、隐藏分队号令栏，记录窗口和身位诊断。\n\n自动喝药和两项收纳默认关闭。收纳套装消耗幻象棱晶，收藏可能清除装备附加状态。",
   "ApplicableVersion": "any",
   "DalamudApiLevel": 15
 }
