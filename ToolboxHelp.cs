@@ -27,6 +27,15 @@ internal static class ToolboxHelp
         Scope: "适用于已接入的 WrathCombo 和 BossMod PvE 循环。职业、技能、治疗阈值和开打条件由原插件决定。自身技能和范围效果按游戏规则处理。AutoDuty 的部分开怪和交互步骤需要持续选中对象，请留意路线进度。",
         Commands: ["/targetpriority on", "/targetpriority off", "/targetpriority lock", "/targetpriority release", "/targetpriority status"]);
 
+    internal static readonly HelpTopic ManualLock = new(
+        "锁定当前目标与解除锁定",
+        "手动指定自动循环优先使用的目标，或交还给循环自行选敌。",
+        [
+            "在可操作的 PvE 场景开启手动目标优先，选中敌人或队友，再点「锁定当前目标」。查看下方状态确认锁定结果。",
+            "点「解除锁定」或使用游戏的取消目标键，恢复空目标循环。解除锁定会保留手动目标优先开关。",
+        ],
+        Commands: ["/targetpriority lock", "/targetpriority release", "/targetpriority status"]);
+
     internal static readonly HelpTopic TargetDeathRelease = new(
         "目标死亡后自动解除锁定",
         "在打倒当前锁定目标后，恢复空目标自动循环，方便继续处理下一个敌人。",
@@ -111,12 +120,28 @@ internal static class ToolboxHelp
             "手动锁定和任务临时目标优先。候选变化会重新计时。坦克还需确认两只都在攻击自己，且自己持有最高仇恨。",
         ]);
 
-    internal static readonly HelpTopic StanceSprint = new(
-        "盾姿与冲刺",
-        "进 PvE 副本时给坦克开盾姿，或让角色在冲刺可用时自动使用。两个开关互相独立。",
+    internal static readonly HelpTopic TankStance = new(
+        "进本自动开盾姿",
+        "进入 PvE 副本后，尝试开启当前坦克职业的盾姿。",
         [
-            "在「战斗 → 盾姿与冲刺」开启所需功能。确认已开盾姿后，同一角色、区域和盾姿技能下不会持续补开。",
-            "自动冲刺无需正在移动，站立时也可能用掉冷却。勾选「仅在收刀状态下自动冲刺」可限制使用时机。",
+            "在「战斗 → 盾姿与冲刺」勾选进本自动开盾姿。使用坦克职业进本，待过图和剧情结束后检查盾姿。",
+            "确认已开盾姿后，同一角色、区域和盾姿技能下不会持续补开。需要换坦时仍可手动关闭。",
+        ]);
+
+    internal static readonly HelpTopic Sprint = new(
+        "PvE 自动冲刺",
+        "冲刺可用时自动尝试施放，站立不动时也可能用掉冷却。",
+        [
+            "在「战斗 → 盾姿与冲刺」开启自动冲刺。技能排队、动作锁定或施法期间会等待。",
+            "需要为机制保留冲刺时关闭此项。只想在收刀时使用，可单独勾选下方的限制。",
+        ]);
+
+    internal static readonly HelpTopic SheathedSprint = new(
+        "仅在收刀状态下自动冲刺",
+        "限制自动冲刺的施放时机，拔出武器时保留冲刺。",
+        [
+            "先开启 PvE 自动冲刺，再勾选此项。收刀后只要冲刺可用就可能触发。",
+            "此限制与「收刀暂停」独立，也不会限制手动使用冲刺。",
         ]);
 
     internal static readonly HelpTopic ReserveInvulnerability = new(
@@ -134,9 +159,18 @@ internal static class ToolboxHelp
         [
             WindowHelpTopics.Grouping,
             WindowHelpTopics.CandidateControls,
+            WindowHelpTopics.AddToGroup,
+            WindowHelpTopics.GroupName,
+            WindowHelpTopics.Favorites,
+            WindowHelpTopics.MemberOwner,
+            WindowHelpTopics.RemoveMember,
             WindowHelpTopics.GroupControls,
+            WindowHelpTopics.FoldGroup,
+            WindowHelpTopics.RecoverGroup,
+            WindowHelpTopics.ReleaseGroups,
             WindowHelpTopics.ConfirmGroupClose,
             WindowHelpTopics.HideToCorner,
+            WindowHelpTopics.ExpandCorner,
             WindowHelpTopics.Ordering,
             WindowHelpTopics.ToggleAll,
         ]),
@@ -149,7 +183,9 @@ internal static class ToolboxHelp
             WindowHelpTopics.MonitorSync,
             WindowHelpTopics.ResizeGroup,
             WindowHelpTopics.SnapEdges,
+            WindowHelpTopics.SnapRange,
             WindowHelpTopics.ResizeFeedback,
+            WindowHelpTopics.LiveStats,
             WindowHelpTopics.FrameStats,
             WindowHelpTopics.MonitorRefresh,
             WindowHelpTopics.ResizeTrace,
@@ -157,18 +193,20 @@ internal static class ToolboxHelp
         ("战斗 · 选敌与循环",
         [
             IncomingAutoTarget, MovementCast, SheathedAutomation,
-            TargetPriority, TargetDeathRelease, SingleTarget, TwoEnemies,
+            TargetPriority, ManualLock, TargetDeathRelease, SingleTarget, TwoEnemies,
         ]),
         ("战斗 · 坦克与战斗目标",
         [
-            WrathTankTarget, StanceSprint, ReserveInvulnerability, InvincibleTarget, BlockedSight,
+            WrathTankTarget, TankStance, Sprint, SheathedSprint, ReserveInvulnerability, InvincibleTarget, BlockedSight,
         ]),
         ("道具与收纳",
         [
-            MaintenanceHelpTopics.Potions, MaintenanceHelpTopics.Dresser, MaintenanceHelpTopics.Cabinet,
+            MaintenanceHelpTopics.Potions, MaintenanceHelpTopics.PotionDutyOnly, MaintenanceHelpTopics.Dresser,
+            MaintenanceHelpTopics.Cabinet, MaintenanceHelpTopics.CabinetModified,
         ]),
-        ("插件汉化", [MaintenanceHelpTopics.Translations]),
-        ("维护 · 启动、退出与闲置", [MaintenanceHelpTopics.Session, MaintenanceHelpTopics.Idle]),
+        ("插件汉化", [MaintenanceHelpTopics.Translations, .. MaintenanceHelpTopics.TranslationOptions.Values]),
+        ("维护 · Daily Routines 兼容", [MaintenanceHelpTopics.DailyCompatibility]),
+        ("维护 · 启动、退出与闲置", [MaintenanceHelpTopics.Session, MaintenanceHelpTopics.ExitCountdown, MaintenanceHelpTopics.Idle]),
         ("维护 · 插件图标与仓库",
         [
             MaintenanceHelpTopics.IconsAuto, MaintenanceHelpTopics.IconsFill, MaintenanceHelpTopics.IconsReload,
@@ -177,10 +215,21 @@ internal static class ToolboxHelp
         ("维护 · 分队号令栏与身位诊断", [MaintenanceHelpTopics.Squadron, MaintenanceHelpTopics.Positional]),
     ];
 
+    internal static float InlineWidth => ImGui.GetStyle().ItemSpacing.X + ButtonWidth;
+    private static float ButtonWidth => ImGui.CalcTextSize("?").X + 2 * ImGui.GetStyle().FramePadding.X;
+
+    internal static void SameLineIfFits(float width)
+    {
+        // Use the current cell's right edge. A long plugin name can otherwise clip the entire button.
+        var right = ImGui.GetCursorScreenPos().X + ImGui.GetContentRegionAvail().X;
+        if (ImGui.GetItemRectMax().X + ImGui.GetStyle().ItemSpacing.X + width <= right)
+            ImGui.SameLine();
+    }
+
     internal static void Inline(HelpTopic topic)
     {
         const string popup = "##ToolboxFeatureHelp";
-        ImGui.SameLine();
+        SameLineIfFits(ButtonWidth);
         ImGui.PushID(topic.Title);
         try
         {

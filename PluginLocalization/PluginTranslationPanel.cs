@@ -57,6 +57,8 @@ internal sealed partial class PluginTranslationManager
                 }
                 if (entry.Provider != null && ImGui.IsItemHovered())
                     ImGui.SetTooltip($"{entry.Name}  {entry.Provider.GetName().Version}");
+                if (MaintenanceHelpTopics.TranslationOptions.TryGetValue(entry.Id, out var topic))
+                    ToolboxHelp.Inline(topic);
                 ImGui.TableNextColumn();
                 if (!enabled) ImGui.TextDisabled("已关闭");
                 else if (entry.Category == Kind.Interface && !daily.Ready) ImGui.TextDisabled("等待联动");

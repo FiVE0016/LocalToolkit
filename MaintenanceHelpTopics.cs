@@ -2,8 +2,77 @@ namespace LocalToolkit;
 
 internal static class MaintenanceHelpTopics
 {
+    internal static readonly HelpTopic DailyCompatibility = new(
+        "Daily Routines 兼容与安装更新",
+        "当工具箱先用 Harmony 接入其他插件时，Daily 初始化可能报空引用。卫月有时仍会显示「已加载」，但 Daily 的模块列表为空。游戏外给无关方法加补丁也能复现，具体哪个对象为空尚未确认。",
+        [
+            "平时无需勾选。工具箱会等卫月报告 Daily 加载完成，再接入 BossMod、WrathCombo 界面汉化和战斗联动。窗口管理与独立的资源补译照常工作。",
+            "要安装、更新或重新启用 Daily，先在「维护 → Daily Routines 兼容」勾选「安装与更新模式」，完整退出游戏再启动。当前进程一旦用过补丁，只关闭工具箱也可能继续报错。",
+            "在新进程完成安装或更新，打开 Daily 确认能看到模块列表，再取消勾选。联动会自动恢复，未取消时会一直暂停。",
+            "若列表仍为空，在卫月日志查找「Daily 兼容」和「实例化模块时发生错误」，核对 Daily 与工具箱接入的先后顺序。",
+        ],
+        Scope: "普通模式下，连续 2 秒未发现 Daily 就正常接入。若已登记但未加载，最多等待 45 秒。启动较慢时可提前开启安装与更新模式。",
+        Commands: ["/windowfix"]);
+
+    internal static readonly HelpTopic PotionDutyOnly = new(
+        "仅限副本内自动喝药",
+        "限制自动用药的地点，避免在野外或城镇消耗恢复药。",
+        [
+            "先开启「缺血时自动使用恢复药」，再勾选此项。只勾选地点限制不会开始用药。",
+            "依据游戏的副本状态判断。副本内脱战后仍可能喝药，施法、剧情和过图期间暂停。",
+        ]);
+
+    internal static readonly HelpTopic CabinetModified = new(
+        "收藏带附加状态的装备",
+        "允许收藏柜自动收纳带有染色、投影、魔晶石、队徽或精炼度的物品。收藏后这些状态可能丢失。",
+        [
+            "在「道具与收纳 → 收藏柜」启用自动收藏，才可更改这个选项。",
+            "想保留附加状态时，请在打开收藏柜前取消勾选。已装备或登记在职业套装中的物品仍会跳过。",
+        ],
+        Scope: "关闭自动收藏会暂停全部收纳，并保留此项选择。重新开启前请检查设置。");
+
+    internal static readonly Dictionary<string, HelpTopic> TranslationOptions = new(StringComparer.Ordinal)
+    {
+        ["BossMod"] = new(
+            "BossMod 界面汉化",
+            "翻译已核对的设置、循环选项与跟随状态，保留原插件的命令和预设名称。",
+            [
+                "在「插件汉化 → 界面汉化」勾选 BossMod，打开 BossMod 设置核对文字。",
+                "更新后若有英文残留，点击「重新检查兼容性」，展开未匹配项目核对。未经核对的方法保留原文。",
+            ],
+            Scope: "汉化不会开启自定义连招，也不会修复 BossMod 自身的热键栏警告。"),
+        ["WrathCombo"] = new(
+            "WrathCombo 界面汉化与补译",
+            "同一个开关控制职业配置、自动循环等界面文字和简体中文资源补译。",
+            [
+                "将卫月语言设为简体中文，再在「插件汉化 → 界面汉化」勾选 WrathCombo。",
+                "打开常用职业页检查效果。调试页第一次打开时才加载对应文字。原有技能设置与按键绑定保持不变。",
+            ]),
+        ["Questionable"] = new(
+            "QST 任务插件补译",
+            "为 Questionable 的简体中文词典补充已收录的界面用语。",
+            [
+                "在「插件汉化 → 简中补译」勾选 QST / Questionable，再打开任务插件。",
+                "原插件已提供的译文优先。若个别文本仍为旧内容，可重新打开对应窗口。",
+            ]),
+        ["AutoHook"] = new(
+            "AutoHook 钓鱼界面补译",
+            "为 AutoHook 补充已核对的简体中文资源，保留原插件的钓鱼配置。",
+            [
+                "在「插件汉化 → 简中补译」勾选 AutoHook，在钓鱼设置里检查补译。",
+                "新版本的原文发生变化时，工具箱会跳过对应词条。可重新检查兼容性。",
+            ]),
+        ["CharacterPanelRefined"] = new(
+            "Character Panel Refined 补译",
+            "为角色面板插件补充缺失的简体中文资源。",
+            [
+                "在「插件汉化 → 简中补译」勾选 Character Panel Refined，重新打开角色面板查看。",
+                "右侧只统计工具箱补充的文字。原插件已翻译的内容不计入补译数量。",
+            ]),
+    };
+
     internal static readonly HelpTopic Translations = new(
-        "插件汉化",
+        "插件汉化与重新检查兼容性",
         "管理 BossMod 和 WrathCombo 的界面汉化，以及 QST、AutoHook 和 Character Panel Refined 的简中补译。",
         [
             "输入 /windowfix，打开「插件汉化」。在插件名称上悬停可查看已接入的版本。",
@@ -44,11 +113,20 @@ internal static class MaintenanceHelpTopics
         Scope: "额外勾选「也收藏会清除装备附加状态的物品」可能清除染色、投影、魔晶石、队徽和精炼度。要保留这些状态，请关闭第二项。");
 
     internal static readonly HelpTopic Session = new(
-        "启动与退出",
-        "减少开屏和退出时的等待。两项可在「维护 → 启动与退出」分别关闭。",
+        "启动时跳过开屏并点击开始",
+        "随游戏启动时尝试略过片头，在标题画面点击一次「开始」。",
         [
-            "随游戏启动时，在最初 60 秒内尝试跳过开屏并点击一次「开始」。按住 Shift 可取消本次操作。选角和登录提示仍由你处理。",
-            "在非休息区亲自确认「退出游戏」后，工具箱尝试跳过退出读秒。返回标题画面沿用游戏流程。",
+            "在「维护 → 启动与退出」开启，下次随游戏启动时生效。选角和登录提示仍由你处理。",
+            "启动时按住 Shift 可取消本次操作。工具箱仅在启动后的前 60 秒尝试操作。",
+        ],
+        Scope: "若由 Daily 等其他插件跳过开屏，请避免重复启用。");
+
+    internal static readonly HelpTopic ExitCountdown = new(
+        "确认退出游戏后跳过倒计时",
+        "在非休息区亲自确认「退出游戏」后，尝试跳过退出读秒。退出确认仍会保留。",
+        [
+            "在「维护 → 启动与退出」单独开启。选择「返回标题画面」时沿用游戏流程。",
+            "如果仍有倒计时，先看该选项下的状态提示，再确认当前场景允许退出。",
         ],
         Scope: "战斗、副本、排队、PvP、过图、剧情或无法识别退出确认时，保留游戏原流程。");
 

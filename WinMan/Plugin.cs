@@ -226,13 +226,18 @@ internal sealed partial class WindowManagerModule
                 var title = group.Title;
                 ImGui.SetNextItemWidth(220);
                 if (ImGui.InputText("组合名称", ref title, 80)) { group.Title = title; Save(); }
+                ToolboxHelp.Inline(WindowHelpTopics.GroupName);
                 ImGui.TextUnformatted($"{group.Members.Count} 个窗口 · {(group.Collapsed ? "已折叠" : "已展开")}");
                 var corner = config.HideToCorner && group.WindowMode != GroupWindowMode.Normal;
                 if (ImGui.SmallButton(group.Collapsed ? "展开" : corner ? "隐藏" : "折叠")) group.PendingCollapse = !group.Collapsed;
-                ImGui.SameLine();
+                ToolboxHelp.Inline(WindowHelpTopics.FoldGroup);
+                var actionPadding = 2 * ImGui.GetStyle().FramePadding.X + ToolboxHelp.InlineWidth;
+                ToolboxHelp.SameLineIfFits(ImGui.CalcTextSize("收回可见屏幕").X + actionPadding);
                 if (ImGui.SmallButton("收回可见屏幕")) group.PendingRecover = true;
-                ImGui.SameLine();
+                ToolboxHelp.Inline(WindowHelpTopics.RecoverGroup);
+                ToolboxHelp.SameLineIfFits(ImGui.CalcTextSize("还原并移除组合").X + actionPadding);
                 if (ImGui.SmallButton("还原并移除组合")) manager!.Release(group);
+                ToolboxHelp.Inline(WindowHelpTopics.ReleaseGroups);
                 if (!corner)
                 {
                     if (ImGui.SmallButton("最小化")) manager!.Minimize(group);
@@ -256,7 +261,7 @@ internal sealed partial class WindowManagerModule
         {
             ImGui.Separator();
             if (ImGui.Button("还原全部组合")) manager!.RestoreAll();
-            ToolboxHelp.Inline(WindowHelpTopics.GroupControls);
+            ToolboxHelp.Inline(WindowHelpTopics.ReleaseGroups);
             ImGui.TextWrapped("要移出单个窗口，请在「组合中的窗口」点「移出组合」。关闭组合右上角的 × 会解除整个组合。");
         }
     }
@@ -268,11 +273,25 @@ internal sealed partial class WindowManagerModule
         ManagedMember? pendingRemove = null;
         try
         {
-            ImGui.TableSetupColumn("常用", ImGuiTableColumnFlags.WidthFixed, Math.Max(ImGui.CalcTextSize("常用").X, ImGui.GetFrameHeight()));
+            // 每列共用表头的说明，给每行的窗口名和归属下拉框保留空间。
+            var helpWidth = ToolboxHelp.InlineWidth;
+            var removeWidth = ImGui.CalcTextSize("移出组合").X + 2 * ImGui.GetStyle().FramePadding.X;
+            ImGui.TableSetupColumn("常用", ImGuiTableColumnFlags.WidthFixed, Math.Max(ImGui.CalcTextSize("常用").X + helpWidth, ImGui.GetFrameHeight()));
             ImGui.TableSetupColumn("窗口", ImGuiTableColumnFlags.WidthStretch, 0.55f);
             ImGui.TableSetupColumn("归属", ImGuiTableColumnFlags.WidthStretch, 0.45f);
-            ImGui.TableSetupColumn("操作", ImGuiTableColumnFlags.WidthFixed, ImGui.CalcTextSize("移出组合").X + 2 * ImGui.GetStyle().FramePadding.X);
-            ImGui.TableHeadersRow();
+            ImGui.TableSetupColumn("操作", ImGuiTableColumnFlags.WidthFixed, Math.Max(ImGui.CalcTextSize("操作").X + helpWidth, removeWidth));
+            ImGui.TableNextRow(ImGuiTableRowFlags.Headers);
+            ImGui.TableNextColumn();
+            ImGui.TextUnformatted("常用");
+            ToolboxHelp.Inline(WindowHelpTopics.Favorites);
+            ImGui.TableNextColumn();
+            ImGui.TextUnformatted("窗口");
+            ImGui.TableNextColumn();
+            ImGui.TextUnformatted("归属");
+            ToolboxHelp.Inline(WindowHelpTopics.MemberOwner);
+            ImGui.TableNextColumn();
+            ImGui.TextUnformatted("操作");
+            ToolboxHelp.Inline(WindowHelpTopics.RemoveMember);
             for (var i = 0; i < group.Members.Count; i++)
             {
                 var member = group.Members[i];
@@ -339,9 +358,10 @@ internal sealed partial class WindowManagerModule
     {
         ImGui.Separator();
         ImGui.InputText("筛选窗口", ref filter, 120);
+        ToolboxHelp.Inline(WindowHelpTopics.CandidateControls);
         var candidates = manager!.Candidates().Where(x => x.Title.Contains(filter, StringComparison.CurrentCultureIgnoreCase)).ToList();
         ImGui.TextUnformatted($"可托管窗口：{candidates.Count}");
-        ToolboxHelp.Inline(WindowHelpTopics.CandidateControls);
+        ToolboxHelp.Inline(WindowHelpTopics.AddToGroup);
         ImGui.BeginChild("AvailableWindows", new Vector2(0, 0), true);
         try
         {
@@ -353,7 +373,9 @@ internal sealed partial class WindowManagerModule
                 if (ImGui.SmallButton("托管此窗口／选项卡组")) manager.Import(candidate.Id);
                 if (config.Groups.Count > 0)
                 {
-                    ImGui.SameLine();
+                    var comboWidth = ImGui.GetFontSize() * 9;
+                    ToolboxHelp.SameLineIfFits(comboWidth + ImGui.GetStyle().ItemInnerSpacing.X + ImGui.CalcTextSize("加入已有组合").X);
+                    ImGui.SetNextItemWidth(comboWidth);
                     if (ImGui.BeginCombo("加入已有组合", "选择组合……"))
                     {
                         foreach (var group in config.Groups)
@@ -426,6 +448,7 @@ internal sealed partial class WindowManagerModule
                 }
                 ImGui.EndCombo();
             }
+            ToolboxHelp.Inline(WindowHelpTopics.ExpandCorner);
             ImGui.TextWrapped("点组合顶部的「隐藏」收起整个组合。点角落图标即可回到原来的显示模式。");
         }
         var snap = config.SnapOnRelease;
@@ -435,12 +458,15 @@ internal sealed partial class WindowManagerModule
         {
             var distance = config.SnapDistance;
             if (ImGui.SliderFloat("贴边范围", ref distance, 0, 40, "%.0f 像素")) { config.SnapDistance = distance; changed = true; }
+            ToolboxHelp.Inline(WindowHelpTopics.SnapRange);
         }
         if (changed) Save();
     }
 
     private static void DrawPerformanceStats(DockManager dockManager)
     {
+        ImGui.TextUnformatted("实时窗口与帧耗时");
+        ToolboxHelp.Inline(WindowHelpTopics.LiveStats);
         var timing = dockManager.LatestTiming;
         ImGui.TextWrapped($"独立窗口 {dockManager.IndependentWindowCount} 个，其中游戏区域内 {dockManager.IndependentInsideGame} 个，合计 {dockManager.IndependentPixels:N0} 像素");
         ImGui.TextWrapped(timing.Count == 0 ? "正在采集帧耗时，约 1 秒后显示。" : timing.Summary);
@@ -494,7 +520,7 @@ internal sealed partial class WindowManagerModule
     {
         ImGui.TextUnformatted("选项卡顺序");
         ToolboxHelp.Inline(WindowHelpTopics.Ordering);
-        ImGui.TextDisabled("从上到下 = 选项卡从左到右；按住条目上下拖动即可换位");
+        ImGui.TextDisabled("列表从上到下对应选项卡从左到右。按住条目上下拖动即可换位。");
         if (config.Groups.Count == 0)
         {
             ImGui.TextWrapped("还没有托管的窗口组合。先在「窗口与组合」里托管窗口。");

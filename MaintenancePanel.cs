@@ -78,6 +78,7 @@ internal static class MaintenancePanel
                 ImGui.SameLine();
                 if (ImGui.Button("解除锁定"))
                     targetPriority.ReleaseCurrent();
+                ToolboxHelp.Inline(ToolboxHelp.ManualLock);
                 ImGui.TextWrapped(targetPriority.Status);
             }
             else
@@ -109,15 +110,17 @@ internal static class MaintenancePanel
             var enterDuty = playerUtility.AutoTankStance;
             if (ImGui.Checkbox("坦克进入 PvE 副本时自动开盾姿", ref enterDuty))
                 playerUtility.SetAutoTankStance(enterDuty);
-            ToolboxHelp.Inline(ToolboxHelp.StanceSprint);
+            ToolboxHelp.Inline(ToolboxHelp.TankStance);
             var sprint = playerUtility.AutoSprint;
             if (ImGui.Checkbox("PvE 冲刺可用时自动使用", ref sprint))
                 playerUtility.SetAutoSprint(sprint);
+            ToolboxHelp.Inline(ToolboxHelp.Sprint);
             var sheathedOnly = playerUtility.SprintOnlyWhenSheathed;
             ImGui.BeginDisabled(!sprint);
             if (ImGui.Checkbox("仅在收刀状态下自动冲刺", ref sheathedOnly))
                 playerUtility.SetSprintOnlyWhenSheathed(sheathedOnly);
             ImGui.EndDisabled();
+            ToolboxHelp.Inline(ToolboxHelp.SheathedSprint);
         }
 
         if (ImGui.CollapsingHeader("保留坦克无敌"))
@@ -202,6 +205,7 @@ internal static class MaintenancePanel
                 var dutyOnly = autoPotion.DutyOnly;
                 if (ImGui.Checkbox("仅限副本内自动喝药", ref dutyOnly))
                     autoPotion.SetDutyOnly(dutyOnly);
+                ToolboxHelp.Inline(MaintenanceHelpTopics.PotionDutyOnly);
                 ImGui.TextWrapped($"缺少的 HP 达到单瓶预计回复量的 {AutoPotionPlanner.MinimumUsefulPercent}% 才考虑这瓶药。优先选能回满且溢出最少的药，否则选回复量最大的药。脱战后也可能使用。");
             }
             else
@@ -241,6 +245,7 @@ internal static class MaintenancePanel
                 if (ImGui.Checkbox("也收藏会清除装备附加状态的物品", ref includeModified))
                     cabinet.SetIncludeModified(includeModified);
                 ImGui.EndDisabled();
+                ToolboxHelp.Inline(MaintenanceHelpTopics.CabinetModified);
                 ImGui.TextWrapped("默认跳过附带状态的装备。勾选第二项后，收藏可能清除染色、投影、魔晶石、队徽和精炼度。已装备或登记在职业套装中的装备仍会跳过。");
                 ImGui.TextWrapped(cabinet.Status);
             }
@@ -261,6 +266,7 @@ internal static class MaintenancePanel
             ImGui.TextWrapped(daily.Status);
             var maintenance = daily.Maintenance;
             if (ImGui.Checkbox("安装与更新模式", ref maintenance)) daily.SetMaintenance(maintenance);
+            ToolboxHelp.Inline(MaintenanceHelpTopics.DailyCompatibility);
             if (daily.Maintenance && daily.Ready)
                 ImGui.TextWrapped("请完整退出并重启游戏。当前进程已经允许联动，单独重载工具箱无法清除影响。");
             else if (daily.Maintenance)
@@ -282,6 +288,7 @@ internal static class MaintenancePanel
                 var skipCountdown = session.SkipCountdown;
                 if (ImGui.Checkbox("确认退出游戏后尝试跳过倒计时", ref skipCountdown))
                     session.SetSkipCountdown(skipCountdown);
+                ToolboxHelp.Inline(MaintenanceHelpTopics.ExitCountdown);
                 ImGui.TextWrapped("保留退出确认。返回标题画面、战斗中、副本内和排队时沿用原流程。");
                 ImGui.TextWrapped(session.Status);
             }
