@@ -18,7 +18,7 @@ internal sealed partial class PluginTranslationManager
         ToolboxHelp.Inline(MaintenanceHelpTopics.Translations);
         if (saveError != null) ImGui.TextWrapped(saveError);
         ImGui.Spacing();
-        ImGui.TextWrapped("开关只控制工具箱提供的中文。补译会保留插件已有的中文，切换语言请使用原插件的设置。");
+        ImGui.TextWrapped("开关只控制工具箱提供的中文。WrathCombo 的界面汉化和资源补译共用一个开关，跟随卫月的简体中文设置。");
         DrawGroup("界面汉化", Kind.Interface);
         DrawGroup("简中补译", Kind.Supplement);
         if (ImGui.CollapsingHeader("原生中文"))

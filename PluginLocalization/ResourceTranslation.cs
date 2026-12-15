@@ -30,8 +30,10 @@ internal sealed class ResourceTranslation : IPluginTranslation
         var zh = CultureInfo.GetCultureInfo(locale);
         // Wrath's preset and a few job resource classes leave Culture unset. Follow the
         // auto-rotation UI for these calls, including after a language switch.
-        var anchor = id == "WrathCombo" ? "WrathCombo.Resources.Localization.UI.AutoRotation.AutoRotationUI" : data.Keys.First();
-        culture = plugin.GetType(anchor, true)!.GetProperty("Culture", Static)!.GetMethod!.CreateDelegate<Func<CultureInfo?>>();
+        var anchor = id == "WrathCombo" ? WrathComboChinese.LanguageSource : data.Keys.First();
+        var getter = plugin.GetType(anchor, true)!.GetProperty("Culture", Static)!.GetMethod!.CreateDelegate<Func<CultureInfo?>>();
+        var fallback = id == "WrathCombo" ? WrathComboChinese.LanguageField(plugin) : null;
+        culture = fallback == null ? getter : () => getter() ?? (CultureInfo?)fallback.GetValue(null);
         try
         {
             foreach (var (group, pairs) in data)
@@ -60,7 +62,7 @@ internal sealed class ResourceTranslation : IPluginTranslation
                     applicable.Add(key, pair);
                 }
                 if (applicable.Count == 0) continue;
-                var overlay = new Overlay(manager, plugin, applicable, culture);
+                var overlay = new Overlay(manager, plugin, applicable, culture, id == "WrathCombo");
                 installed.Add((field, overlay));
                 field.SetValue(null, overlay);
                 count += applicable.Count;
@@ -77,17 +79,28 @@ internal sealed class ResourceTranslation : IPluginTranslation
 
     public void Refresh()
     {
-        Status = IsSimplified(culture() ?? CultureInfo.CurrentUICulture)
+        Status = UsingChinese
             ? $"已补充 {count} 条" + (native > 0 ? $"，原插件已补 {native} 条" : "")
             : "在插件中选择简体中文后生效";
         if (skipped.Count > 0) Status += $"，跳过 {skipped.Count} 条";
     }
 
-    private static bool IsSimplified(CultureInfo language) =>
+    internal bool UsingChinese => IsSimplified(culture() ?? CultureInfo.CurrentUICulture);
+
+    internal bool VerifyResources()
+    {
+        if (skipped.Count != 0 || installed.Count == 0 ||
+            installed.Any(p => !ReferenceEquals(p.Field.GetValue(null), p.Replacement))) return false;
+        InvalidateDisplayCache();
+        Refresh();
+        return true;
+    }
+
+    internal static bool IsSimplified(CultureInfo language) =>
         language.Name is "zh" or "zh-CN" or "zh-Hans" or "zh-SG" or "zh-Hans-CN" or "zh-Hans-SG";
 
     private sealed class Overlay(ResourceManager original, Assembly assembly, Dictionary<string, string[]> pairs,
-        Func<CultureInfo?> getCulture) : ResourceManager(original.BaseName, assembly)
+        Func<CultureInfo?> getCulture, bool followWrath) : ResourceManager(original.BaseName, assembly)
     {
         internal ResourceManager Original => original;
         internal volatile bool Active = true;
@@ -95,6 +108,10 @@ internal sealed class ResourceTranslation : IPluginTranslation
         public override string? GetString(string name) => GetString(name, null);
         public override string? GetString(string name, CultureInfo? culture)
         {
+            // Some Wrath resource groups never receive OnLanguageChanged. Ask for their native
+            // Chinese translations before falling back, even on an English framework thread.
+            if (Active && followWrath && culture == null && getCulture() is { } ui && IsSimplified(ui))
+                culture = ui;
             var current = original.GetString(name, culture);
             if (Active && pairs.TryGetValue(name, out var pair) &&
                 (current == pair[0] || string.IsNullOrWhiteSpace(current)) &&

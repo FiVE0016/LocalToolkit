@@ -4,10 +4,11 @@ internal static class MaintenanceHelpTopics
 {
     internal static readonly HelpTopic Translations = new(
         "插件汉化",
-        "管理 BossMod 设置和常用界面的汉化，补充 WrathCombo、QST、AutoHook 和 Character Panel Refined 的简体中文。",
+        "管理 BossMod 和 WrathCombo 的界面汉化，以及 QST、AutoHook 和 Character Panel Refined 的简中补译。",
         [
             "输入 /windowfix，打开「插件汉化」。在插件名称上悬停可查看已接入的版本。",
-            "四项补译只在原插件使用简体中文时生效，已有中文优先。关闭开关后恢复原文，缓存的文字可能需要重开窗口或重载插件才会刷新。",
+            "在「界面汉化」勾选 WrathCombo，同时启用职业配置、自动循环、自定义技能等界面汉化和预设补译。WrathCombo 跟随卫月语言，请在卫月中选择简体中文。调试页首次打开时单独加载。",
+            "补译保留插件已有的中文。关闭开关后恢复原文，缓存的文字可能需要重开窗口或重载插件才会刷新。",
             "目标插件重新加载后会自动检查。也可以点击「重新检查兼容性」。出现「查看未匹配项目」时可展开查看跳过的内容。",
         ],
         Scope: "目标插件加载后生效。「原生中文」和「预留接口」仅作说明。界面方法和补译条数只统计已收录的内容。",

@@ -11,6 +11,7 @@ internal interface IPluginTranslation : IDisposable
     string Status { get; }
     IReadOnlyList<string> Unmatched => [];
     bool Pending => false;
+    bool TryRecheck() => false;
     void Refresh() { }
 }
 
@@ -59,7 +60,7 @@ internal sealed partial class PluginTranslationManager : IDisposable
         entries =
         [
             new("BossMod", "BossMod", Kind.Interface, a => new BossModChinese(a, log)),
-            new("WrathCombo", "WrathCombo", Kind.Supplement, a => new ResourceTranslation(a, "zh-Hans", log)),
+            new("WrathCombo", "WrathCombo", Kind.Interface, a => new WrathComboChinese(a, log)),
             new("Questionable", "QST / Questionable", Kind.Supplement, a => new QuestionableTranslation(a)),
             new("AutoHook", "AutoHook", Kind.Supplement, a => new ResourceTranslation(a, "zh", log)),
             new("CharacterPanelRefined", "Character Panel Refined", Kind.Supplement, a => new ResourceTranslation(a, "zh", log)),
@@ -125,7 +126,9 @@ internal sealed partial class PluginTranslationManager : IDisposable
                     entry.Recheck = false;
                     entry.RetryAt = 0;
                     entry.Failure = null;
-                    Detach(entry);
+                    // A verified adapter may be able to validate its existing patches without reinstalling them.
+                    if (!Enabled(entry) || entry.Provider == null || !Current(entry.Provider, entry.Id) ||
+                        entry.Translation?.TryRecheck() != true) Detach(entry);
                 }
                 if (!Enabled(entry)) continue;
                 if (entry.Provider != null && !Current(entry.Provider, entry.Id)) Detach(entry);

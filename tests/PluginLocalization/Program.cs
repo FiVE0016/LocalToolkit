@@ -54,13 +54,32 @@ var update = mgrType.GetMethod("Update", inst)!;
 var next = mgrType.GetField("nextCheck", inst)!;
 var toggle = mgrType.GetMethod("SetEnabled", inst)!;
 var sw = Stopwatch.StartNew();
+using var gui = new TestGui();
 static string Fields(string text) => string.Join("|", Regex.Matches(text, @"\{\d+[^}]*\}").Select(m => m.Value).Order());
 for (int round = 0; round < 2; round++)
 {
     using var mgr = (IDisposable)Activator.CreateInstance(mgrType, inst, null, [pref, pi, fx, log], null)!;
     object? Field(object o, string name) => o.GetType().GetField(name, inst)!.GetValue(o);
     var entries = ((IEnumerable)Field(mgr, "entries")!).Cast<object>().ToDictionary(o => (string)Field(o, "Id")!);
-    void Tick() { next.SetValue(mgr, 0L); update.Invoke(mgr, [fx]); }
+    void Tick()
+    {
+        next.SetValue(mgr, 0L);
+        var peak = TimeSpan.Zero;
+        for (var i = 0; i < 512; i++)
+        {
+            var start = Stopwatch.GetTimestamp();
+            update.Invoke(mgr, [fx]);
+            var duration = Stopwatch.GetElapsedTime(start);
+            if (duration > peak) peak = duration;
+            var wr = Field(entries["WrathCombo"], "Translation");
+            if (wr?.GetType().GetProperty("Pending")?.GetValue(wr) is not true)
+            {
+                if (i > 0) Console.WriteLine($"UI attached in {i+1} ticks, longest update {peak.TotalMilliseconds:F1} ms");
+                return;
+            }
+        }
+        throw new InvalidOperationException("WrathCombo screen check did not finish");
+    }
     foreach (var e in entries.Values.Where(o => Field(o, "Category")!.ToString() is "Native" or "Reserved"))
         Ensure(Field(e, "Attach") == null, "Unexpected adapter: " + Field(e, "Id"));
     Ensure(!(bool)mgrType.GetMethod("Enabled", inst)!.Invoke(mgr, [entries["BossMod"]])!, "BossMod setting lost");
@@ -141,8 +160,24 @@ for (int round = 0; round < 2; round++)
             ));
         }
     }
+    var wrath = providers.SingleOrDefault(a => a.GetName().Name == "WrathCombo");
+    if (wrath != null)
+    {
+        Ensure(Field(entries["WrathCombo"], "Category")!.ToString() == "Interface", "Wrath interface category");
+        var display = new WrathUiTests(wrath, kit, log);
+        checks.Add(("WrathCombo", display.Check));
+    }
     CheckAll(false);
     sw.Restart(); Tick(); Console.WriteLine("First scan " + sw.ElapsedMilliseconds + " ms");
+    var attached = Field(entries["WrathCombo"], "Translation");
+    if (wrath != null)
+    {
+        Ensure(attached != null && Field(attached, "debugRequested") is false, "Debug should be deferred");
+        Tick();
+        Ensure(Field(attached!, "debugRequested") is false, "Debug tab not open");
+        attached!.GetType().GetMethod("RequestDebug", inst)!.Invoke(attached, null);
+        Tick();
+    }
     CheckAll(true);
     foreach (var change in languages) change(false);
     Tick();
@@ -152,6 +187,7 @@ for (int round = 0; round < 2; round++)
     CheckAll(true);
     foreach (var entry in entries.Values) if (Field(entry, "Translation") != null) entry.GetType().GetField("Recheck", inst)!.SetValue(entry, true);
     Tick();
+    Ensure(ReferenceEquals(attached, Field(entries["WrathCombo"], "Translation")), "Recheck must reuse the same verified Wrath adapter");
     CheckAll(true);
     var disabled = new HashSet<string>();
     foreach (var name in providers.Select(p => p.GetName().Name!))
