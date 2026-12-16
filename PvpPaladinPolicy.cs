@@ -43,10 +43,10 @@ internal static class PvpPaladinPolicy
         distanceSquared is >= 0 and <= 225 && PvpAbilityPolicy.Low(hp, max, 50) &&
         !effects.Contains(Hallowed) && !effects.Contains(3210u);
 
-    internal static bool UsePhalanx(uint hp, uint max, int allies, int units, int capacity, ReadOnlySpan<uint> self) =>
+    internal static bool UsePhalanx(uint hp, uint max, int allies, int units, int capacity, ReadOnlySpan<uint> self, bool underFocus = false) =>
         capacity > 0 && units == capacity && hp > 0 && hp <= max &&
         !self.Contains(Hallowed) && !self.Contains(3250u) && !PvpAbilityPolicy.Incapacitated(self) &&
-        (PvpAbilityPolicy.Low(hp, max, 40) || allies >= 2);
+        (PvpAbilityPolicy.Low(hp, max, underFocus ? 55 : 40) || allies >= 2);
 
     internal readonly record struct Options(bool Smite, bool Imperator, bool Confiteor, bool Holy, bool Blades);
 

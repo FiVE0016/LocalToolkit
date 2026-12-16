@@ -1,10 +1,23 @@
+using System.Numerics;
+
 namespace LocalToolkit;
 
 // Per-match travel state. A successful UseAction only means that a request was
 // accepted locally. Count a ride only on a subsequent transition to mounted.
 internal sealed class PvpMountWindow
 {
+    internal const int EnemyRadius = 100;
     private long pendingUntil, retryAt, dismountedAt;
+    internal int EnemyHolds { get; private set; }
+
+    // Horizontal distance between player centres includes opponents above or below a ledge.
+    internal static bool InsideRadius(Vector3 origin, Vector3 position)
+    {
+        var delta = position - origin;
+        return delta.X * delta.X + delta.Z * delta.Z <= EnemyRadius * EnemyRadius;
+    }
+
+    internal void HoldForEnemy() => ++EnemyHolds;
     private bool wasMounted;
     internal int Attempts { get; private set; }
     internal int Confirmed { get; private set; }
@@ -54,6 +67,7 @@ internal sealed class PvpMountWindow
         }
     }
 
-    internal string Summary => Attempts == 0 ? "" : Environment.NewLine +
-        $"尘封秘岩自动骑乘　尝试 {Attempts}　确认上坐骑 {Confirmed}　本地拒绝 {Rejected}　未确认 {Unconfirmed}";
+    internal string Summary => Attempts == 0 && EnemyHolds == 0 ? "" : Environment.NewLine +
+        $"尘封秘岩自动骑乘　尝试 {Attempts}　确认上坐骑 {Confirmed}　本地拒绝 {Rejected}　未确认 {Unconfirmed}" +
+        (EnemyHolds == 0 ? "" : $"　{EnemyRadius} 米内有敌人，跳过 {EnemyHolds} 次检查");
 }

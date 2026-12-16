@@ -2,6 +2,33 @@ namespace LocalToolkit;
 
 internal static class MaintenanceHelpTopics
 {
+    internal static readonly HelpTopic Launcher = new(
+        "插件速启与显示插件名称",
+        "在同一枚图标上用鼠标左键点击左半边打开插件主界面，点击右半边打开设置。",
+        [
+            "按插件显示名或内部名筛选列表。关闭「显示插件名称」后，悬停仍能查看名称和当前半边的用途。",
+            "未加载或没有对应入口的半边显示为灰色。缺少图标时显示名称缩写，点击方式相同。",
+            "工具箱不会启用已停用的插件。插件已在组合中打开且能匹配到对应窗口时会切到该标签。",
+        ],
+        Commands: ["/windowfix"]);
+
+    internal static readonly HelpTopic MarketHover = new(
+        "鼠标悬停物品时查询国服市场最低价",
+        "在游戏物品提示旁显示国服最低的 5 条在售单价、所在服务器、品质和每组数量。",
+        [
+            "在可上市场的物品上停留约 0.24 秒开始查询。移开鼠标或关闭物品提示时隐藏。",
+            "通过 Universalis 查询全国服在售挂单。请求只包含公开物品编号和查询条件。同价的不同挂单分别显示，价格不含税。",
+            "成功结果在内存缓存 60 秒，可能与游戏内的即时价格有差异。不会购买物品。",
+        ]);
+
+    internal static readonly HelpTopic MarketSplitQuality = new(
+        "普通与优质分别显示最低 5 条",
+        "有优质版本的物品分别查询普通和优质，最多各列出 5 条。同一物品悬停任一品质都能看到两组。",
+        [
+            "没有优质版本时只显示一组。某种品质不足 5 条时按实际数量显示。",
+            "关闭分组后，两种品质合并按单价排序，总共最多 5 条。",
+        ]);
+
     internal static readonly HelpTopic DailyCompatibility = new(
         "Daily Routines 兼容与安装更新",
         "当工具箱先用 Harmony 接入其他插件时，Daily 初始化可能报空引用。卫月有时仍会显示「已加载」，但 Daily 的模块列表为空。游戏外给无关方法加补丁也能复现，具体哪个对象为空尚未确认。",

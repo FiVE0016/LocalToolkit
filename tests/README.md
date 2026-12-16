@@ -2,7 +2,9 @@
 
 在仓库根目录使用 PowerShell。先把变量换成本机正在使用的目录。测试只读取已安装的插件，界面测试在单独的进程中加载 DLL，不向游戏发送输入。
 
-`WindowGroups` 在内存中测试宽窄布局、主题恢复、搜索定位、收藏复制、职业预览、主窗与战斗小窗共用设置和战报表格。模拟点击只作用于测试上下文。`PvpTarget` 还覆盖骑士悔罪慢回执、圣盾阵延迟伤害归属和战士极限技、变换条件、范围判断及击退取舍。真实网络延时、技能方向和最终命中需要结合实战日志复核。
+`MarketPrice` 离线检查国服范围、单价排序、品质分组、切换物品、缓存、限流和比价卡片布局。另可单独运行 `dotnet run --project .\tests\MarketPrice -c Release -- --live`，向 Universalis 查询上级恢复药与火之碎晶验证接口。联网检查仅用固定的公开物品编号。
+
+`WindowGroups` 在内存中测试插件速启的左右点击、相邻区域拖动取消、单入口、停用与重载、组合窗口匹配，以及宽窄布局、主题恢复、搜索定位、收藏复制、职业预览、主窗与战斗小窗共用设置和战报表格。模拟点击只作用于测试上下文。`PvpTarget` 还覆盖骑士悔罪慢回执、圣盾阵延迟伤害归属和战士极限技、变换条件、范围判断及击退取舍。真实网络延时、技能方向和最终命中需要结合实战日志复核。
 
 战士用例覆盖两局回放中四次怒号的确认与效果间隔、禁防人次去重、延迟回血时的自愈判断、慢回执后的战技节奏、临近过期的狂魂预备和射程边缘的移动样本。
 
@@ -25,6 +27,7 @@ dotnet run --project .\tests\BossModChinese -c Release -- $hooks $boss $kit
 dotnet run --project .\tests\PluginLocalization -c Release -- $hooks $kit "$wrath\WrathCombo.dll" "$qst\Questionable.dll" "$autoHook\AutoHook.dll" "$panel\CharacterPanelRefined.dll"
 dotnet run --project .\tests\WindowGroups -c Release -- $hooks $kit
 dotnet run --project .\tests\PvpMonk -c Release -- $hooks "$wrath\WrathCombo.dll" $kit
+dotnet run --project .\tests\MarketPrice -c Release
 dotnet run --project .\tests\PvpTarget -c Release
 $sqpack = Join-Path (Split-Path (Get-Process ffxiv_dx11 | Select-Object -First 1).Path) 'sqpack'
 dotnet run --project .\tests\PvpTargetData -c Release -- $hooks $sqpack $kit

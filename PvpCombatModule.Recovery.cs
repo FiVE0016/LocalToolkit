@@ -139,6 +139,8 @@ internal sealed unsafe partial class PvpCombatModule
             Smn.HoldCast(plan.Action, summonerStand.ElapsedMs,
                 ActionManager.GetAdjustedCastTime(ActionType.Action, plan.Action, applyProcs: true)))
             return Blocked(plan.Action, 0, "移动中等待瞬发或站定", moving: true);
+        if (!plan.SupportOnly && !GuardAllowsAction(plan.Action, plan.Enemy))
+            return Blocked(plan.Action, 0, "目标已防御，重新选敌");
         var status = manager->GetActionStatus(ActionType.Action, plan.Action, plan.Target);
         return status == 0 || Blocked(plan.Action, status, "最终技能检查");
     }

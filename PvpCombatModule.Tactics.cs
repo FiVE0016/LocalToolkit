@@ -92,10 +92,18 @@ internal sealed unsafe partial class PvpCombatModule
         }
     }
 
+    private int FocusVotes(uint target, long now)
+    {
+        if (!Preferences.Current.PvpFocusFire) return 0;
+        var classic = WatchingFocus && client.TerritoryType == focusZone ? focus.Count(now, target) : 0;
+        return Preferences.Current.PvpSmartFocus && AllSkills
+            ? PvpTacticalPolicy.Votes(classic, Awareness.Focus(target)) : classic;
+    }
+
     private void ObserveFocusedCast(Plan plan, long now)
     {
-        if (!watchingFocus || plan.Target != plan.Enemy || plan.Enemy > uint.MaxValue) return;
-        var allies = focus.Count(now, (uint)plan.Enemy);
+        if (!Preferences.Current.PvpFocusFire || plan.Target != plan.Enemy || plan.Enemy > uint.MaxValue) return;
+        var allies = FocusVotes((uint)plan.Enemy, now);
         if (allies > 0 && ++focusedCasts == 1)
             log.Information("[PvP] 首次向队友近期命中的敌人提交攻击，队友人数 {Count}。", allies);
     }

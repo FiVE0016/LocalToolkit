@@ -46,7 +46,9 @@ internal sealed unsafe partial class PvpCombatModule
         if (config.PvpAutoGuard && !hallowed && now >= stats.GuardReadyAt)
         {
             var regular = CanGuard(hp, max, config.PvpGuardThreshold, statuses);
-            var early = !regular && config.PvpBurstGuard && burst.Threatened && GuardAllowed(statuses);
+            var predicted = config.PvpPredictGuard && Awareness.Active && Awareness.ShouldGuard;
+            var early = !regular && (config.PvpBurstGuard && burst.Threatened || predicted) &&
+                !PvpMitigation.IsInvulnerable(statuses) && GuardAllowed(statuses);
             if ((regular || early) && TrySupplement(manager, player, Guard, now, earlyGuard: early))
                 return true;
         }
@@ -77,7 +79,7 @@ internal sealed unsafe partial class PvpCombatModule
         // plan already verified a hostile in the 5y combo range (Orogeny: 6y).
         if (config.PvpAutoAbilities && plan.SkippedOnslaught && player.ClassJob.RowId == 21 &&
             !WarriorMovingOut(plan.Enemy, player.HitboxRadius, PvpWarriorPolicy.Orogeny) &&
-            resolver?.AllowsOrogeny == true && TrySupplement(manager, player, 29080, now)) return true;
+            resolver?.AllowsOrogeny == true && TrySupplement(manager, player, 29080, now, contact: plan.Enemy)) return true;
         if (config.PvpAutoAbilities && player.ClassJob.RowId == 31 && plan.Action is 29405 or 29407)
         {
             Span<uint> storage = stackalloc uint[64];
@@ -131,7 +133,7 @@ internal sealed unsafe partial class PvpCombatModule
     }
 
     private bool TrySupplement(ActionManager* manager, IPlayerCharacter player, uint action, long now, ulong enemy = 0,
-        bool earlyGuard = false)
+        bool earlyGuard = false, ulong contact = 0)
     {
         if (now < nextSupplement.GetValueOrDefault(action) ||
             data.GetExcelSheet<Skill>().GetRowOrDefault(action) is not { IsPvP: true } row ||
@@ -144,6 +146,7 @@ internal sealed unsafe partial class PvpCombatModule
         if (manager->GetAdjustedActionId(action) != action ||
             manager->GetActionStatus(ActionType.Action, action, target) != 0) return false;
         if (!RotationEnabled || manager->ActionQueued || now < holdUntil || hasSoftTarget()) return true;
+        if (!GuardAllowsAction(action, enemy != 0 ? enemy : contact)) return false;
         var empty = visibleTarget() == 0;
         submitting = true;
         try
@@ -164,8 +167,8 @@ internal sealed unsafe partial class PvpCombatModule
                 // Keep the recent loss sample until Guard actually takes
                 // effect. A rejection should not erase the burst warning.
                 ++earlyGuards;
-                log.Information("[PvP] 已提交提前防御，近 1 秒损失 {Drop}% 最大体力，当前剩余 {Hp}%。",
-                    burst.DropPercent, player.CurrentHp * 100UL / Math.Max(1u, player.MaxHp));
+                log.Information("[PvP] 已提交提前防御，近 1 秒损失 {Drop}% 最大体力，当前剩余 {Hp}%，锁定 {Aiming} 人，近 1.2 秒命中 {Incoming} 人。",
+                    burst.DropPercent, player.CurrentHp * 100UL / Math.Max(1u, player.MaxHp), Awareness.Targeting, Awareness.Attackers);
             }
             lastCast = now;
             ++submitted;

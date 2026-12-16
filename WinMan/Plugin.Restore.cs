@@ -44,6 +44,7 @@ internal sealed partial class WindowManagerModule
             manager.DutyName = dutyGuide.Read(loggingOut || condition[ConditionFlag.BetweenAreas] ||
                 condition[ConditionFlag.BetweenAreas51]);
         }
+        UpdateLauncher(loggingOut);
         if (!loggingOut) UpdateWindowRestore(DateTime.UtcNow);
     }
 

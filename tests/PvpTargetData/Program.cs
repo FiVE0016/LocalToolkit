@@ -56,6 +56,25 @@ void Check(bool ok, string label)
 
 Check(jobs.Length >= 21, "missing PvP jobs");
 HotbarIconTests.Run(kit, Check);
+var guarded = kit.GetType("LocalToolkit.PvpGuardPolicy", true)!;
+var skipGuarded = guarded.GetMethod("Skip", Static)!.CreateDelegate<GuardedEnemyCheck>();
+var guardExceptions = new Dictionary<uint, string> {
+    [29083] = "原初的怒号", [29485] = "陨石冲击", [43245] = "全力挥打",
+    [29432] = "行列舞", [29553] = "暗夜游魂"
+};
+foreach (var (id, name) in guardExceptions)
+    Check(actions.GetRow(id).IsPvP && actions.GetRow(id).Name.ExtractText() == name, $"guard exception {id}");
+foreach (var (effect, name) in new[] { (3054u, "防御"), (3673u, "弱化防御") })
+{
+    Check(statuses.GetRow(effect).Name.ExtractText() == name, $"guard effect {effect}");
+    var sample = new[] { effect };
+    foreach (var row in pvp)
+    {
+        Check(skipGuarded(true, row.RowId, 60000, 60000, 0, sample, [], 431, false) != guardExceptions.ContainsKey(row.RowId),
+            $"guard eligibility for resolved CN action {row.RowId}");
+        Check(!skipGuarded(false, row.RowId, 60000, 60000, 0, sample, [], 431, false), $"disabled filtering for CN action {row.RowId}");
+    }
+}
 var needsSync = kit.GetType("LocalToolkit.PvpWrathMode", true)!.GetMethod("ShouldRefresh", Static)!
     .CreateDelegate<Func<bool?, bool, uint, uint, int, bool>>();
 Check(needsSync(false, true, 31, 31, 2) && needsSync(true, false, 31, 31, 0) &&
@@ -641,6 +660,8 @@ void CheckFullRotation()
 
 delegate ReadOnlySpan<uint> JobActions(uint job);
 delegate bool PurifyCheck(uint mp, ReadOnlySpan<uint> statuses);
+delegate bool GuardedEnemyCheck(bool enabled, uint action, uint current, uint max, int shield,
+    ReadOnlySpan<uint> statuses, ReadOnlySpan<uint> self, uint zone, bool ownMark);
 delegate bool GuardCheck(uint hp, uint max, int threshold, ReadOnlySpan<uint> statuses);
 delegate uint DefenseChoice(uint job, uint hp, uint max, int shield, ReadOnlySpan<uint> statuses, float seconds);
 delegate bool ToolCheck(uint action, ReadOnlySpan<uint> statuses);

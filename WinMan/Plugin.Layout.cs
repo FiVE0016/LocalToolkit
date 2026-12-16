@@ -9,7 +9,7 @@ internal sealed partial class WindowManagerModule
     private static readonly string DisplayVersion = typeof(WindowManagerModule).Assembly.GetName().Version?.ToString() ?? "";
     private readonly ToolboxPreferences? preferences;
     private readonly PvpCombatModule? combat;
-    private static readonly string[] PageTitles = ["PvP", "战斗", "窗口管理", "道具与收纳", "插件汉化", "维护", "使用说明"];
+    private static readonly string[] PageTitles = ["PvP", "战斗", "窗口管理", "道具与收纳", "插件汉化", "插件速启", "维护", "使用说明"];
     private static readonly string[] WindowTabs = ["窗口与组合", "行为设置", "选项卡顺序"];
     private ToolPage page = ToolPage.Pvp;
     private int windowTab;
@@ -92,7 +92,7 @@ internal sealed partial class WindowManagerModule
         {
             for (var i = 0; i < PageTitles.Length; i++)
             {
-                if (i is 0 or 2 or 5)
+                if (i is 0 or 2 || i == (int)ToolPage.Maintenance)
                 {
                     if (i != 0) ImGui.Spacing();
                     ImGui.TextDisabled(i == 0 ? "战斗设置" : i == 2 ? "工具" : "系统");
@@ -244,6 +244,7 @@ internal sealed partial class WindowManagerModule
             case ToolPage.Combat: drawCombat?.Invoke(); break;
             case ToolPage.Items: drawItems?.Invoke(); break;
             case ToolPage.Languages: drawTranslations?.Invoke(); break;
+            case ToolPage.Launcher: DrawLauncher(); break;
             case ToolPage.Maintenance: DrawAdvancedColumn(ready); break;
         }
     }

@@ -151,11 +151,22 @@ internal sealed partial class WindowManagerModule
         return ImGui.Begin(SettingsWindowName, ref isOpen);
     }
 
+    private long nextTacticalDraw;
     private void Draw()
     {
         if (disposed || framework.IsFrameworkUnloading) return;
         try { manager?.Initialize(); }
         catch (Exception ex) { error = DiagnosticPrivacy.Error(ex); log.Error("窗口管理初始化失败，{Error}", error); manager?.Dispose(); }
+        if (combat != null && (combat.RotationEnabled || MaintenancePanel.RadarPreviewRequested) &&
+            Environment.TickCount64 >= nextTacticalDraw)
+        {
+            try { MaintenancePanel.DrawTacticalHud(combat); }
+            catch (Exception ex)
+            {
+                nextTacticalDraw = Environment.TickCount64 + 10000;
+                log.Warning("PvP 战术浮层稍后重试，{Error}", DiagnosticPrivacy.Error(ex));
+            }
+        }
         if (!open && combat?.QuickOpen != true) return;
         using var theme = new ToolboxUi.Theme();
         try
@@ -593,6 +604,7 @@ internal sealed partial class WindowManagerModule
         pi.UiBuilder.HideUi -= HideGroups;
         pi.UiBuilder.ShowUi -= ShowGroups;
         framework.Update -= OnFrameworkUpdate;
+        launcherIcons?.Dispose();
         installerIcons.Dispose();
         manager?.Dispose();
     }

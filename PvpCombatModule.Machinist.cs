@@ -34,11 +34,15 @@ internal sealed unsafe partial class PvpCombatModule
         return true;
     }
 
-    private static double MachinistHp(IPlayerCharacter player, IBattleChara enemy, uint action)
+    private double MachinistHp(IPlayerCharacter player, IBattleChara enemy, uint action)
     {
         Span<uint> self = stackalloc uint[64], other = stackalloc uint[64];
-        var taken = PvpMitigation.DamageTaken(action, other[..CopyStatuses(enemy, other)],
-            self[..CopyStatuses(player, self)]);
+        var effects = other[..CopyStatuses(enemy, other)];
+        var own = self[..CopyStatuses(player, self)];
+        if (PvpGuardPolicy.Skip(Preferences.Current.PvpAvoidGuarded, action, enemy.CurrentHp, enemy.MaxHp,
+                enemy.ShieldPercentage, effects, own, client.TerritoryType))
+            return double.PositiveInfinity;
+        var taken = PvpMitigation.DamageTaken(action, effects, own);
         return PvpTargetPolicy.EffectiveHp(enemy.CurrentHp, enemy.MaxHp, enemy.ShieldPercentage, taken);
     }
 
@@ -86,7 +90,8 @@ internal sealed unsafe partial class PvpCombatModule
 
     private bool TryPlaceTurret(ActionManager* manager, IPlayerCharacter player, IBattleChara enemy, ulong visible, long now)
     {
-        if (!TryTurretPoint(player, enemy, now, out var point)) return false;
+        if (!TryTurretPoint(player, enemy, now, out var point) || !GuardAllowsAction(Mch.Turret, enemy.GameObjectId))
+            return false;
         if (!RotationEnabled || manager->ActionQueued || manager->AreaTargetingActionId != 0 ||
             visibleTarget() != visible || hasSoftTarget() || now < holdUntil) return true;
         submitting = true;
@@ -151,7 +156,12 @@ internal sealed unsafe partial class PvpCombatModule
         if (manager->GetAdjustedActionId(Mch.Wildfire) != Mch.Detonate) return false;
         foreach (var status in player.StatusList)
             if (status.StatusId == 2018 && Mch.ShouldDetonate(status.RemainingTime))
-                return TrySupplement(manager, player, Mch.Detonate, now);
+            {
+                var avoidGuarded = Preferences.Current.PvpAvoidGuarded;
+                var victim = avoidGuarded ? WildfireVictim(player.EntityId) : 0;
+                if (avoidGuarded && victim == 0) return false;
+                return TrySupplement(manager, player, Mch.Detonate, now, contact: victim);
+            }
         return false;
     }
 }

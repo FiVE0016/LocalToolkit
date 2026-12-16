@@ -310,7 +310,7 @@ internal sealed class IconFixModule : IDisposable
     }
 }
 
-internal sealed class PluginIconCache
+internal sealed partial class PluginIconCache
 {
     internal const int MaxIconBytes = 4 * 1024 * 1024;
     private const BindingFlags Members = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;

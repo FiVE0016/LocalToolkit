@@ -10,6 +10,7 @@ public sealed class Configuration : IPluginConfiguration
     public HashSet<string> FavoriteTools { get; set; } = new(StringComparer.Ordinal);
     public bool AutoHideOrderHotbar { get; set; }
     public bool AutoRetryRepositories { get; set; }
+    public bool LauncherShowNames { get; set; } = true;
     public bool AutoFillPluginIcons { get; set; } = true;
     public bool PauseBossTargetInPvp { get; set; } = true;
     public bool BossFollowSelfOnLogin { get; set; }
@@ -31,6 +32,64 @@ public sealed class Configuration : IPluginConfiguration
     public bool AutoAoePosition { get; set; }
     public bool WrathPvpMonkFix { get; set; }
     public bool PvpStartEnabled { get; set; }
+    public bool PvpExecute { get; set; }
+    public bool PvpAvoidGuarded { get; set; } = true;
+    public bool PvpPredictGuard { get; set; }
+    public bool PvpFastCadence { get; set; }
+    public bool PvpSmartFocus { get; set; }
+    public bool PvpSmartBurst { get; set; }
+    public bool PvpSmartLimit { get; set; }
+    public bool PvpEnemyWatch { get; set; }
+    public bool PvpRetreat { get; set; }
+    public bool PvpRadar { get; set; }
+    public int PvpRadarSize { get; set; } = 100;
+    public bool PvpRadarLocked { get; set; } = true;
+    public float PvpRadarX { get; set; } = 100;
+    public float PvpRadarY { get; set; } = 45;
+    public float PvpRadarAngle { get; set; }
+    public bool PvpRadarFollowCamera { get; set; }
+    public int PvpRadarRangeOffset
+    {
+        get;
+        set => field = Math.Clamp(value, PvpRadarRange.OffsetMin, PvpRadarRange.OffsetMax);
+    }
+    public Dictionary<uint, int> PvpRadarRanges { get; set; } = [];
+
+    internal bool HasRadarRange(uint job) => PvpRadarRanges != null &&
+        PvpRadarRanges.TryGetValue(job, out var meters) && meters is >= PvpRadarRange.Min and <= PvpRadarRange.Max &&
+        PvpRadarRange.Jobs.Contains(job);
+
+    internal int RadarRangeFor(uint job, int basicRange = 0) => HasRadarRange(job)
+        ? PvpRadarRanges[job]
+        : PvpRadarRange.Unified(job, basicRange, PvpRadarRangeOffset);
+
+    internal void SetRadarRange(uint job, int meters, int basicRange = 0)
+    {
+        if (!PvpRadarRange.Jobs.Contains(job)) return;
+        // Presence means independent, even if the saved value happens to
+        // equal the native range or the current shared value.
+        if (meters is < PvpRadarRange.Min or > PvpRadarRange.Max)
+            PvpRadarRanges?.Remove(job);
+        else
+            (PvpRadarRanges ??= [])[job] = meters;
+    }
+
+    internal void RestoreRadarRange(uint job, int basicRange) =>
+        SetRadarRange(job, PvpRadarRangeOffset == 0 ? 0 : PvpRadarRange.Default(job, basicRange));
+
+    internal void ResetRadarRanges()
+    {
+        PvpRadarRangeOffset = 0;
+        PvpRadarRanges = [];
+    }
+    public bool PvpRadarSound { get; set; }
+    internal const int RadarSoundCount = 16;
+    public int PvpRadarSoundId
+    {
+        get;
+        set => field = value is >= 1 and <= RadarSoundCount ? value : 1;
+    } = 1;
+    public bool PvpTacticalHud { get; set; }
     public bool PvpTargeting { get; set; }
     public bool PvpPreferSelected { get; set; }
     public bool PvpFocusFire { get; set; }
@@ -71,6 +130,8 @@ public sealed class Configuration : IPluginConfiguration
     public TwoEnemySingleTargetMode WrathTwoEnemySingleTarget { get; set; }
     public bool SkipInvincibleTargets { get; set; } = true;
     public bool ApproachBlockedTarget { get; set; }
+    public bool MarketHover { get; set; }
+    public bool MarketSplitQuality { get; set; } = true;
     public bool AutoBestGearset { get; set; }
     public bool AutoStoreGlamourOutfits { get; set; }
     public bool AutoStoreCabinetItems { get; set; }
@@ -95,6 +156,7 @@ public sealed class Configuration : IPluginConfiguration
         var copy = (Configuration)MemberwiseClone();
         copy.FavoriteTools = new(FavoriteTools ?? [], StringComparer.Ordinal);
         copy.CliffDashDirections = new(CliffDashDirections ?? []);
+        copy.PvpRadarRanges = new(PvpRadarRanges ?? []);
         copy.DisabledTranslations = new(DisabledTranslations ?? [], StringComparer.Ordinal);
         return copy;
     }

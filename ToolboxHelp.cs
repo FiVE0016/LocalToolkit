@@ -466,8 +466,9 @@ internal static class ToolboxHelp
 
     internal static readonly HelpTopic PvpSealRockMount = new(
         "尘封秘岩移动时自动上坐骑",
-        "开启 PvP 自动循环后，转场移动时优先尝试上坐骑。只在尘封秘岩生效，无需收刀或停步。",
+        "只在尘封秘岩生效。移动中，水平距离 100 米内没有存活敌方玩家时才尝试上坐骑。",
         [
+            "以游戏客户端已加载的玩家为准。正好 100 米、隔墙、骑乘中或暂时不可选中的敌人也会阻止自动骑乘。队友和倒地的敌人不影响。",
             "在「PvP → 生存 → 移动与休整」开启。骑乘时可保存当前坐骑，未指定或未解锁时用随机坐骑。",
             "优先处理保命和可用攻击。骑乘受限时可按原设置补冲刺。刚下坐骑后 3 秒不自动上坐骑，前 1 秒不补普通冲刺。",
             "不会自动下坐骑。骑乘请求与随后确认的骑乘状态单独统计，不计入技能次数。",
@@ -493,6 +494,79 @@ internal static class ToolboxHelp
             "军用圣灵药需要咏唱 4.5 秒，受到敌人攻击可能中断。工具箱不会锁定移动，想取消时可直接移动。",
         ],
         Scope: "遵循 PvP 循环总开关和收刀设置。无需进入战斗。狼狱停船场和 PvE 不触发。");
+
+    private const string TacticalScope = "在「PvP → 战术」设置。正式对局中由 PvP 自动循环总开关控制。";
+
+    internal static readonly HelpTopic PvpExecute = new(
+        "自动斩杀", "优先使用当前可用、预估首击能收掉目标的技能。",
+        ["按目标血量、护盾、减伤和自身减益估算。保留手选优先、保命和支援优先级。只尝试直伤技能，回执确认不等于击杀。"], Scope: TacticalScope);
+
+    internal static readonly HelpTopic PvpAvoidGuarded = new(
+        "跳过防御中的敌人", "默认开启。敌人防御时仅使用能禁止、解除防御或预计可直接击倒目标的技能。",
+        ["保留原初的怒号、陨石冲击、全力挥打、行列舞和暗夜游魂。仍需满足原有发动条件。",
+         "按当前技能、体力、护盾和减伤逐次估算。钻头无视防御，已有分析时才按双倍威力计算。其他技能仍需独立判定，无法估算时跳过。",
+         "只影响工具箱的自动攻击和自动选敌。手动指定目标施放技能、支援队友不受影响。对其他目标使用范围技能时仍可能波及该敌人。"],
+        Scope: "在「PvP → 战术 → 斩杀与生存」设置。");
+
+    internal static readonly HelpTopic PvpPredictGuard = new(
+        "多人集火时提前防御", "根据近期命中、锁定人数和剩余血量，提前检查防御。",
+        ["需开启「自动防御」。例如近 1.2 秒有 3 名敌人打中自己且血量不高于 85%，即使未到原来的血量线也会尝试防御。保留净化优先。"], Scope: TacticalScope);
+
+    internal static readonly HelpTopic PvpFastCadence = new(
+        "优化技能衔接", "临近读条、动作锁或公共冷却结束时提前复查。",
+        ["实际解锁后才出招。保留技能队列、手动操作和重复提交保护。"], Scope: TacticalScope);
+
+    internal static readonly HelpTopic PvpSmartFocus = new(
+        "智能集火", "同一目标刚被多个队友单体命中时优先跟进。",
+        ["需开启「跟随队友集火」。按不同队友计数，重复命中不会叠加。目标不可攻击时继续找其他目标。"], Scope: TacticalScope);
+
+    internal static readonly HelpTopic PvpSmartBurst = new(
+        "爆发时机", "趁对方刚结束防御、用过净化或正被集火时优先高伤技能。",
+        ["优先已变化的短时技能，保留公共冷却与穿插顺序。没有爆发机会时正常出招。"], Scope: TacticalScope);
+
+    internal static readonly HelpTopic PvpSmartLimit = new(
+        "极限技时机", "根据职业条件选择能发挥极限技作用的目标。",
+        ["例如忍者优先半血以下目标，武士识别自己的标记，骑士遭多人攻击时可提前列阵。保留各职业开关与满槽检查。"], Scope: TacticalScope);
+
+    internal static readonly HelpTopic PvpEnemyWatch = new(
+        "观察敌方技能", "显示附近敌方最近使用防御、净化、极限技距今多少秒。",
+        ["三项可以来自不同对手。未观测到时显示未知。不能用来推断对方剩余冷却或极限槽。"], Scope: TacticalScope);
+
+    internal static readonly HelpTopic PvpRetreat = new(
+        "撤退提示与突进保护", "低血量且处于劣势时提示撤退，暂缓主动突进和拉人。",
+        ["保留后撤和支援技能。方向仅根据附近敌我分布计算，不检查墙壁或悬崖，不自动走位。"], Scope: TacticalScope);
+
+    internal static readonly HelpTopic PvpRadar = new(
+        "战场雷达", "默认北朝上，显示 100 米内已加载的敌友和自己的朝向。",
+        ["内圈跟随职业雷达射程。仅绘制附近存活玩家，不显示姓名。地图与实际地形可能有高度差。"], Scope: TacticalScope);
+
+    internal static readonly HelpTopic PvpTacticalHud = new(
+        "显示战术浮层", "正式对局中显示雷达、敌方技能和危险提示。",
+        ["锁定位置时鼠标可穿透。关闭浮层不会停止循环或修改其他战术选项。"], Scope: TacticalScope);
+
+    internal static readonly HelpTopic PvpRadarLayout = new(
+        "雷达大小与位置", "缩放雷达、拖动并锁定位置，设置固定朝向或跟随镜头。",
+        ["解锁后可自由拖动雷达，允许部分或全部移出屏幕。也能拖动位置数值，或按住 Ctrl 并点击数值直接输入。负数和超过 100% 的位置都能保存。锁定后鼠标穿透。",
+         "找不到雷达时点击「雷达移回屏幕中央」，只重设位置，保留大小、朝向和锁定状态。",
+         "固定角度决定雷达上方指向。跟随视角时以镜头前方为上方，无法读取镜头时使用原固定角度。白色箭头始终表示角色朝向。"], Scope: TacticalScope);
+
+    internal static readonly HelpTopic PvpRadarRange = new(
+        "职业雷达射程", "统一增减各职业的基础射程，或为选中的 PvP 职业独立设置 1～100 米。",
+        ["统一增减按各职业基础攻击射程加减米数。统一归零保留独立设置。开启独立设置会保存所选职业现在的距离，关闭后重新跟随统一增减。",
+         "恢复本职业默认射程仅重置所选职业。统一增减不为零时，该职业会独立保持基础射程。恢复全部默认会清空所有独立射程并把统一增减归零。",
+         "默认采用该职业的 PvP 基础攻击距离。内圈人数按平面距离统计，提醒计入碰撞范围和视线。不会改变技能射程、自动选敌或撤退判断。"], Scope: TacticalScope);
+
+    internal static readonly HelpTopic PvpRadarSound = new(
+        "敌人进入射程时提醒", "在正式对局中，有敌人进入当前职业的雷达射程时播放提示音。",
+        ["需要开启 PvP 总开关、战场雷达和战术浮层。按职业设置的距离和视线判断，不考虑技能冷却。",
+         "默认坦克和近战 5 米，舞者 15 米，其余职业 25 米。设定值大于技能射程时可提前提醒。",
+         "同时进入的敌人只响一次，间隔至少 2 秒。持续留在范围内不会重复响。可选 1～16 号游戏提示音，试听与实战使用同一音效。"], Scope: TacticalScope);
+
+    internal static readonly HelpTopic[] TacticalTopics =
+    [
+        PvpExecute, PvpAvoidGuarded, PvpPredictGuard, PvpFastCadence, PvpSmartFocus, PvpSmartBurst,
+        PvpSmartLimit, PvpEnemyWatch, PvpRetreat, PvpRadar, PvpTacticalHud, PvpRadarLayout, PvpRadarRange, PvpRadarSound,
+    ];
 
     internal static readonly HelpTopic PvpStats = new(
         "本场或上一场自动循环统计",
@@ -687,6 +761,7 @@ internal static class ToolboxHelp
             PvpMachinistStableIcon, PvpSealRockStableIcon, PvpSummonerLimit, PvpSummonerComet, PvpPaladinLimit, PvpWarriorLimit,
             PvpWarriorFrontlinePull, PvpPractice,
         ]),
+        ("PvP · 战术增强", TacticalTopics),
         ("PvP · 自动循环中的技能",
         [
             PvpAutoPurify, PvpAutoGuard, PvpGuardThreshold, PvpBurstGuard, PvpAutoRecuperate, PvpHealThreshold,
@@ -695,11 +770,13 @@ internal static class ToolboxHelp
         ("PvP · WrathCombo 兼容补丁", [WrathPvpMonkFix]),
         ("道具与收纳",
         [
+            MaintenanceHelpTopics.MarketHover, MaintenanceHelpTopics.MarketSplitQuality,
             MaintenanceHelpTopics.Potions, MaintenanceHelpTopics.PotionDutyOnly, MaintenanceHelpTopics.PotionCombatOnly,
             MaintenanceHelpTopics.BestGearset, MaintenanceHelpTopics.Dresser,
             MaintenanceHelpTopics.Cabinet, MaintenanceHelpTopics.CabinetModified,
         ]),
         ("插件汉化", [MaintenanceHelpTopics.Translations, .. MaintenanceHelpTopics.TranslationOptions.Values]),
+        ("插件速启", [MaintenanceHelpTopics.Launcher]),
         ("维护 · Daily Routines 兼容", [MaintenanceHelpTopics.DailyCompatibility]),
         ("维护 · 启动、退出与闲置", [MaintenanceHelpTopics.Session, MaintenanceHelpTopics.ExitCountdown,
             MaintenanceHelpTopics.DeveloperModeNotice, MaintenanceHelpTopics.Idle]),

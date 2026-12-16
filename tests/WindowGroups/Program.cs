@@ -751,6 +751,8 @@ internal static unsafe partial class Program
             TestDeveloperModeNotice(dal);
             TestToolboxHelp();
             TestLayout();
+            TestLauncher();
+            TestLauncherDispatch();
             TestPvpUi();
             TestDiagnosticPrivacy();
             CreateManager();

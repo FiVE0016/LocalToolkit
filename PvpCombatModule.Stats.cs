@@ -34,8 +34,10 @@ internal sealed unsafe partial class PvpCombatModule
 
     // The existing receiver may run outside the framework. Copy numeric values
     // only; verify ownership of pet effects back on the framework thread.
-    internal void ObserveResult(uint source, ActionEffectHandler.Header* header, ActionEffectHandler.TargetEffects* effects)
+    internal void ObserveResult(uint source, ActionEffectHandler.Header* header, ActionEffectHandler.TargetEffects* effects,
+        FFXIVClientStructs.FFXIV.Client.Game.Object.GameObjectId* targetEntityIds)
     {
+        QueueTacticalEffect(source, header, effects, targetEntityIds);
         var owner = statsOwner;
         if (owner == 0 || header == null || header->ActionType != 1) return;
         if (source != owner && header->ActionId != 29413 &&
@@ -137,7 +139,9 @@ internal sealed unsafe partial class PvpCombatModule
         var gaugeText = diagnostics.GaugeText + stats.ScreamText;
         text.AppendLine().Append(gaugeText);
         text.AppendLine().Append(diagnostics.ElixirText());
-        text.AppendLine().Append(diagnostics.RotationText());
+        var rotation = diagnostics.RotationText();
+        if (stats.Execution.Attempts > 0) rotation += "  " + stats.ExecutionText;
+        text.AppendLine().Append(rotation);
         text.AppendLine().Append("技能　尝试 / 确认 / 本地拒绝 / 游戏拒绝 / 未确认 / 命中人次 / 伤害");
         var sheet = data.GetExcelSheet<Lumina.Excel.Sheets.Action>();
         var table = new List<MatchLine>();
@@ -156,7 +160,7 @@ internal sealed unsafe partial class PvpCombatModule
         }
         if (!rejectObserver.Bound) text.AppendLine().Append("未接入游戏拒绝事件，缺少回执的请求列为未确认。");
         var view = new MatchView(finished, table.OrderByDescending(r => r.Damage).ToArray(),
-            gaugeText, diagnostics.ElixirText(), diagnostics.RotationText(), rejectObserver.Bound);
+            gaugeText, diagnostics.ElixirText(), rotation, rejectObserver.Bound);
         if (finished) previousView = view;
         else currentView = view;
         return text.ToString();
@@ -193,6 +197,7 @@ internal sealed unsafe partial class PvpCombatModule
 
     private void OnZone(uint _)
     {
+        ResetAwareness();
         wrathMode.ZoneChanged();
         icon.Clear();
         iconReady = false;
@@ -216,6 +221,7 @@ internal sealed unsafe partial class PvpCombatModule
     {
         if (!client.IsPvPExcludingDen && statsOwner == 0) return;
         completed = true;
+        ResetAwareness();
         FinishMatch();
     }
 

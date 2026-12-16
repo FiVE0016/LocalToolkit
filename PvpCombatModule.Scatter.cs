@@ -50,7 +50,8 @@ internal sealed unsafe partial class PvpCombatModule
             var target = (GameObject*)enemy.Address;
             // A valid hand-picked enemy can be in rifle range but outside
             // Scattergun range. Retain the original plan in that case.
-            if (enemy.GameObjectId == prefer && ActionManager.CanUseActionOnTarget(Mch.Basic, target) &&
+            if (enemy.GameObjectId == prefer && (!Preferences.Current.PvpAvoidGuarded || !HasActiveGuard(enemy)) &&
+                ActionManager.CanUseActionOnTarget(Mch.Basic, target) &&
                 ActionManager.GetActionInRangeOrLoS(Mch.Basic, actor, target) is 0 or 565)
                 preferred = prefer;
             if (!float.IsFinite(edge) || edge > PvpScatterPolicy.Range || !ActionManager.CanUseActionOnTarget(id, target))
@@ -59,9 +60,12 @@ internal sealed unsafe partial class PvpCombatModule
             var statuses = other[..CopyStatuses(enemy, other)];
             var hp = PvpTargetPolicy.EffectiveHp(enemy.CurrentHp, enemy.MaxHp, enemy.ShieldPercentage,
                 PvpMitigation.DamageTaken(id, statuses, self));
+            var guarding = PvpGuardPolicy.Guarded(statuses);
+            var skip = guarding && (!Preferences.Current.PvpAvoidGuarded ||
+                PvpGuardPolicy.Skip(true, id, enemy.CurrentHp, enemy.MaxHp, enemy.ShieldPercentage, statuses, self, territory));
             nearby[count++] = new(enemy.GameObjectId, offset, enemy.HitboxRadius, edge, hp,
-                focus.Count(now, enemy.EntityId), statuses.Contains(3054u) || statuses.Contains(3673u),
-                ImmuneToPush(statuses));
+                focus.Count(now, enemy.EntityId), skip,
+                guarding || ImmuneToPush(statuses));
         }
         if (count == 0) return false;
         nearby = nearby[..count];

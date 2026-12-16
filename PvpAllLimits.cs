@@ -51,7 +51,7 @@ internal static class PvpAllLimits
     }
 
     internal static bool Allow(uint id, int hp, int targetHp, int enemies, int hurtAllies,
-        float distance, ReadOnlySpan<uint> self, ReadOnlySpan<uint> target)
+        float distance, ReadOnlySpan<uint> self, ReadOnlySpan<uint> target, bool lethalGuard = false)
     {
         if (hp is <= 0 or > 100 || enemies < 0 || hurtAllies < 0 || float.IsNaN(distance) || distance < 0 ||
             self.Contains(3054u) || self.Contains(3673u) || self.Contains(1343u) || self.Contains(1347u) ||
@@ -92,7 +92,7 @@ internal static class PvpAllLimits
         {
             29485 => mobile && distance <= 20 && (guard || targetHp <= 40),
             41467 => self.Contains(4312u) && distance <= 25,
-            29230 => distance <= 40 && !guard && (targetHp <= 50 || enemies >= 2 || hurtAllies > 0 || distance <= 15),
+            29230 => distance <= 40 && (!guard || lethalGuard) && (targetHp <= 50 || enemies >= 2 || hurtAllies > 0 || distance <= 15),
             41480 => distance <= 25 && self.Contains(4317u) && Fire(self),
             41481 => distance <= 25 && self.Contains(4317u) && Ice(self),
             29651 => distance <= 25 && self.Contains(3222u) && !Ice(self),
@@ -106,12 +106,12 @@ internal static class PvpAllLimits
             41434 => self.Contains(3033u) && !self.Contains(4288u) && !self.Contains(4289u) && distance <= 5,
             41508 => self.Contains(4332u) && distance <= 25,
             29537 => mobile && distance <= 20 && (target.Contains(3202u) || targetHp <= 25),
-            41498 => distance <= 30 && !guard && (targetHp <= 40 || enemies >= 2 || hurtAllies > 0),
+            41498 => distance <= 30 && (!guard || lethalGuard) && (targetHp <= 40 || enemies >= 2 || hurtAllies > 0),
             41458 => self.Contains(4309u) && distance <= 25,
             29554 => self.Contains(2863u) && distance <= 25,
             29548 => self.Contains(2863u) && distance <= 8,
             29544 or 29543 => self.Contains(2863u) && self.Contains(2858u) == (id == 29544) && distance <= 5,
-            39190 => mobile && distance <= 20 && !guard && !self.Contains(4094u),
+            39190 => mobile && distance <= 20 && (!guard || lethalGuard) && !self.Contains(4094u),
             >= 39179 and <= 39182 => distance <= 5 && self.Contains(4090u + (id - 39179u)),
             >= 39169 and <= 39173 => distance <= 5 && self.Contains(4094u),
             39216 => self.Contains(4118u) && distance <= 25,

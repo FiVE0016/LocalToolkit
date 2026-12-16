@@ -29,6 +29,7 @@ public sealed class Plugin : IDalamudPlugin
     private readonly CliffGuardModule? cliffGuard;
     private readonly GlamourOutfitModule? glamourOutfits;
     private readonly CabinetAutoStore? cabinetAutoStore;
+    private readonly MarketPriceModule? marketPrices;
     private readonly AutoPotionModule? autoPotion;
     private readonly AutoGearsetModule? autoGearset;
     private readonly IdleKeepAlive? idleKeepAlive;
@@ -256,6 +257,15 @@ public sealed class Plugin : IDalamudPlugin
 
         try
         {
+            marketPrices = new MarketPriceModule(preferences, pi, gameGui, data, clientState, log);
+        }
+        catch (Exception ex)
+        {
+            log.Warning("[国服比价] 初始化失败。{Error}", DiagnosticPrivacy.Error(ex));
+        }
+
+        try
+        {
             autoGearset = new AutoGearsetModule(preferences, framework, clientState, condition, objects, log, interop, data, gameGui);
         }
         catch (Exception ex)
@@ -296,7 +306,7 @@ public sealed class Plugin : IDalamudPlugin
                     idleKeepAlive, session, daily, developerModeNotice),
                 () => MaintenancePanel.DrawCombat(targetPriority, sheathedAutomation, incomingAutoTarget, movementCast, wrathTankTarget,
                     playerUtility, daily, positionals, jobGauges, cliffGuard, quickPanel, areaPosition),
-                () => MaintenancePanel.DrawItems(autoPotion, glamourOutfits, cabinetAutoStore, preferences, autoGearset),
+                () => MaintenancePanel.DrawItems(autoPotion, glamourOutfits, cabinetAutoStore, preferences, autoGearset, marketPrices),
                 () =>
                 {
                     if (translations != null) translations.Draw();
@@ -304,6 +314,7 @@ public sealed class Plugin : IDalamudPlugin
                 },
                 drawPvp: () => MaintenancePanel.DrawPvp(pvpMonkFix, pvpCombat),
                 preferences: preferences, combat: pvpCombat);
+            log.Information("[插件速启] 已接入卫月主界面与设置入口，显示插件名称 {Names}。", preferences.Current.LauncherShowNames);
         }
         catch (Exception ex)
         {
@@ -346,6 +357,7 @@ public sealed class Plugin : IDalamudPlugin
         jobGauges?.Dispose();
         playerUtility?.Dispose();
         idleKeepAlive?.Dispose();
+        marketPrices?.Dispose();
         autoGearset?.Dispose();
         autoPotion?.Dispose();
         cabinetAutoStore?.Dispose();

@@ -1,6 +1,6 @@
 namespace LocalToolkit;
 
-internal enum ToolPage { Pvp, Combat, Windows, Items, Languages, Maintenance, Manual }
+internal enum ToolPage { Pvp, Combat, Windows, Items, Languages, Launcher, Maintenance, Manual }
 
 // Index the existing help registry. There is only one description, command
 // list and set of options regardless of whether a user arrives via search.
@@ -34,10 +34,13 @@ internal sealed record ToolLink(HelpTopic Topic, string Section, ToolPage Page, 
             return new(t, section, ToolPage.Combat, 0, header);
         }
         if (section == "道具与收纳")
-            return new(t, section, ToolPage.Items, 0, t == MaintenanceHelpTopics.BestGearset ? "套装更新" :
+            return new(t, section, ToolPage.Items, 0,
+                t == MaintenanceHelpTopics.MarketHover || t == MaintenanceHelpTopics.MarketSplitQuality ? "国服比价" :
+                t == MaintenanceHelpTopics.BestGearset ? "套装更新" :
                 t == MaintenanceHelpTopics.Dresser ? "投影柜" :
                 t == MaintenanceHelpTopics.Potions || t == MaintenanceHelpTopics.PotionDutyOnly ||
                 t == MaintenanceHelpTopics.PotionCombatOnly ? "自动喝药" : "收藏柜");
+        if (section == "插件速启") return new(t, section, ToolPage.Launcher, 0, null);
         if (section == "插件汉化") return new(t, section, ToolPage.Languages, 0, null);
         if (section.StartsWith("维护", StringComparison.Ordinal))
             return new(t, section, ToolPage.Maintenance, 0,

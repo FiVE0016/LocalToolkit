@@ -74,6 +74,7 @@ internal sealed unsafe partial class PvpCombatModule
         var sheet = data.GetExcelSheet<Skill>();
         foreach (var id in PvpAllLimits.Actions(f.Job))
         {
+            if (!f.Combat && !PvpTacticalPolicy.OpeningLimit(id)) continue;
             if (PvpAllLimits.IsLimit(id) && !f.FullGauge || sheet.GetRowOrDefault(id) is not { } row ||
                 !CanTry(manager, f, row)) continue;
             var parent = Full.Parent(id);
@@ -94,24 +95,31 @@ internal sealed unsafe partial class PvpCombatModule
     }
 
     private bool TryOffensiveButton(ActionManager* manager, Field f, ReadOnlySpan<uint> self, uint id,
-        bool limit = false)
+        bool limit = false, ulong executeOn = 0)
     {
         if (data.GetExcelSheet<Skill>().GetRowOrDefault(id) is not { } row || !CanTry(manager, f, row) ||
             !limit && (PvpAllLimits.IsLimit(id) || row.ActionCategory.RowId == 15)) return false;
         var pull = id == War.Blota;
+        if (PvpTacticalPolicy.PauseEngage(ShouldAvoidEngage, row.AffectsPosition || Full.Forward(id),
+                Full.Retreat(id), pull)) return false;
         var openPull = pull && f.ZoneUse == 18 && Preferences.Current.PvpWarriorFrontlinePull;
         if (pull && ((!openPull && !f.Combat) || f.Distance <= 5 || self.Contains(4284u))) return false;
         if (pull && !openPull && f.ZoneUse == 18 && manager->GetAdjustedActionId(War.Rend) == War.Rend &&
             f.Nearest != null && manager->GetActionStatus(ActionType.Action, War.Rend, f.Nearest.GameObjectId) is 0 or 565)
             return false;
-        var enemy = (IBattleChara?)f.Nearest;
+        var useContact = Preferences.Current.PvpAvoidGuarded && PvpGuardPolicy.NeedsEnemy(id, f.Hp, f.Hurt);
+        var enemy = (IBattleChara?)(useContact ? f.OpenTarget : f.Nearest);
+        if (useContact && f.Nearest != null && f.Nearest != f.OpenTarget &&
+            CanFinishGuarded(id, f.Nearest)) enemy = f.Nearest;
+        if (useContact && enemy == null) return false;
         if (row.CanTargetHostile && !row.TargetArea)
         {
             if (enemy == null || f.Distance > row.Range + 1) return false;
             // Probe without turning until the resolved action is actually usable.
             enemy = Choose(f.Player, row, f.Visible, true, probe: true, opening: true,
-                skipGuard: !limit && !PvpMitigation.BypassesGuard(id), frontlinePull: pull, fullAttack: true);
-            if (enemy == null && !pull && !limit && !PvpMitigation.BypassesGuard(id) && !row.AffectsPosition)
+                skipGuard: !limit && !PvpMitigation.BypassesGuard(id), frontlinePull: pull, fullAttack: true,
+                only: executeOn, limitField: limit ? f : null);
+            if (enemy == null && executeOn == 0 && !pull && !limit && !PvpMitigation.BypassesGuard(id) && !row.AffectsPosition)
                 enemy = Choose(f.Player, row, f.Visible, true, probe: true, opening: true, fullAttack: true);
             if (enemy == null) return false;
         }
@@ -119,13 +127,19 @@ internal sealed unsafe partial class PvpCombatModule
         var distance = enemy == null ? float.PositiveInfinity : Edge(f.Player, enemy);
         Span<uint> buffer = stackalloc uint[64];
         var effects = buffer[..(enemy == null ? 0 : CopyStatuses(enemy, buffer))];
+        if (executeOn != 0 && (enemy == null || enemy.GameObjectId != executeOn ||
+            !Preferences.Current.PvpAvoidGuarded && !PvpMitigation.CanFocus(id, effects) ||
+            !PvpExecution.Lethal(id, PvpTargetPolicy.EffectiveHp(enemy.CurrentHp, enemy.MaxHp, enemy.ShieldPercentage,
+                PvpMitigation.DamageTaken(id, effects, self)), self, client.TerritoryType))) return false;
         if (id == 29537 && enemy != null && !enemy.StatusList.Any(s =>
                 s.StatusId == 3202 && s.SourceId == f.Player.EntityId))
             for (var i = 0; i < effects.Length; ++i) if (effects[i] == 3202) effects[i] = 0;
         var targetHp = enemy == null ? 0 : Health(enemy);
         if (limit)
         {
-            if (!PvpAllLimits.Allow(id, f.Hp, targetHp, f.Enemies, f.Hurt, distance, self, effects)) return false;
+            if (!PvpAllLimits.Allow(id, f.Hp, targetHp, f.Enemies, f.Hurt, distance, self, effects,
+                    lethalGuard: Preferences.Current.PvpAvoidGuarded && row.CanTargetHostile &&
+                        PvpGuardPolicy.Guarded(effects))) return false;
         }
         else
         {
@@ -172,7 +186,8 @@ internal sealed unsafe partial class PvpCombatModule
         }
         var before = submitted;
         var origin = f.Player.Position;
-        if (!SendFull(manager, f, new(id, target, enemy?.GameObjectId ?? 0))) return false;
+        var support = !row.CanTargetHostile && !useContact;
+        if (!SendFull(manager, f, new(id, target, enemy?.GameObjectId ?? 0, SupportOnly: support))) return false;
         if (before != submitted)
         {
             if (row.AffectsPosition || Full.Retreat(id)) nextMove = f.Now + 1250;
@@ -210,6 +225,9 @@ internal sealed unsafe partial class PvpCombatModule
             default: return false;
         }
         if (!TryPvpGround(origin, aim, Math.Max(1f, row.Range), out var point) || !CanSendFull(manager, f))
+            return false;
+        if (Preferences.Current.PvpAvoidGuarded && PvpGuardPolicy.NeedsEnemy(id, f.Hp, f.Hurt) &&
+            (enemy == null || !GuardAllowsAction(id, enemy.GameObjectId)))
             return false;
         if (id == 29237 && ActionManager.MemberFunctionPointers.GetExtraParamForSummonAction == null) return false;
         var extra = id == 29237 ? ActionManager.GetExtraParamForSummonAction(id) : 0u;

@@ -4,9 +4,9 @@ namespace LocalToolkit;
 
 internal static partial class MaintenancePanel
 {
-    private enum PvpPage { Jobs, Targets, Survival, Stats }
+    private enum PvpPage { Jobs, Targets, Survival, Tactics, Stats }
     private const uint MonkJob = 20;
-    private static readonly string[] PvpPages = ["职业", "选敌", "生存", "统计"];
+    private static readonly string[] PvpPages = ["职业", "选敌", "生存", "战术", "统计"];
     private static readonly uint[] PvpJobs =
         [PvpPaladinPolicy.Job, PvpWarriorPolicy.Job, PvpSummonerPolicy.Job, PvpMachinistPolicy.Job, MonkJob];
     private static PvpPage pvpPage;
@@ -28,6 +28,7 @@ internal static partial class MaintenancePanel
     {
         pvpPage = topic switch
         {
+            _ when ToolboxHelp.TacticalTopics.Contains(topic) => PvpPage.Tactics,
             _ when topic == ToolboxHelp.PvpStats => PvpPage.Stats,
             _ when topic == ToolboxHelp.PvpTargeting || topic == ToolboxHelp.PvpPreferSelected ||
                    topic == ToolboxHelp.PvpFocusFire || topic == ToolboxHelp.PvpWhileSheathed ||
@@ -82,6 +83,9 @@ internal static partial class MaintenancePanel
                 break;
             case PvpPage.Survival:
                 DrawPvpSurvival(combat);
+                break;
+            case PvpPage.Tactics:
+                DrawPvpTactics(combat);
                 break;
             case PvpPage.Stats:
                 ImGui.TextUnformatted("统计说明 · /ltpvp stats");
@@ -164,7 +168,8 @@ internal static partial class MaintenancePanel
         var available = ImGui.GetContentRegionAvail().X;
         var spacing = ImGui.GetStyle().ItemSpacing.X;
         var min = ImGui.CalcTextSize("职业").X + 2 * ImGui.GetStyle().FramePadding.X;
-        var columns = available >= 4 * min + 3 * spacing ? 4 : available >= 2 * min + spacing ? 2 : 1;
+        var columns = available >= PvpPages.Length * (min + spacing) - spacing ? PvpPages.Length :
+            available >= 3 * min + 2 * spacing ? 3 : available >= 2 * min + spacing ? 2 : 1;
         var width = MathF.Max(1, MathF.Floor((available - (columns - 1) * spacing) / columns));
         for (var i = 0; i < PvpPages.Length; i++)
         {
@@ -392,6 +397,7 @@ internal static partial class MaintenancePanel
         if (preferences.Current.PvpSealRockMount)
         {
             ImGui.Indent();
+            ImGui.TextWrapped($"{PvpMountWindow.EnemyRadius} 米内有存活敌方玩家时不上坐骑。");
             ImGui.TextWrapped($"首选坐骑 · {combat.PreferredMountName}");
             var ridden = combat.RiddenMount;
             ImGui.BeginDisabled(ridden == 0);

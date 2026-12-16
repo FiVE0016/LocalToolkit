@@ -52,7 +52,7 @@ internal sealed unsafe partial class PvpCombatModule
 
     private readonly record struct Field(IPlayerCharacter Player, ulong Visible, long Now, bool Combat,
         uint Job, uint ZoneUse, uint Role, float Gcd, int Hp, IPlayerCharacter? Nearest, float Distance,
-        int Enemies, int Hurt, bool FullGauge);
+        int Enemies, int Hurt, bool FullGauge, uint LowHp, IPlayerCharacter? OpenTarget);
 
     private Field ScanField(ActionManager* manager, IPlayerCharacter player, ulong visible, long now, bool combat)
     {
@@ -63,8 +63,13 @@ internal sealed unsafe partial class PvpCombatModule
         var role = use is 18 or 39 && Preferences.Current.PvpAutoRole
             ? manager->GetAdjustedActionId(PvpAbilityPolicy.RoleSlot) : 0;
         var count = 0;
+        var lowHp = uint.MaxValue;
         float closest = float.PositiveInfinity;
-        IPlayerCharacter? nearest = null;
+        // A guarding opponent still counts for danger, support, Guard breaks and movement.
+        // Keep a second contact for offensive circles and ground placement.
+        var avoidGuarded = Preferences.Current.PvpAvoidGuarded;
+        var openDistance = float.PositiveInfinity;
+        IPlayerCharacter? nearest = null, openTarget = null;
         foreach (var obj in objects.CharacterManagerObjects)
         {
             if (obj is not IPlayerCharacter { IsDead: false, IsTargetable: true, CurrentHp: > 0, Address: not 0 } enemy ||
@@ -72,12 +77,17 @@ internal sealed unsafe partial class PvpCombatModule
             var edge = Edge(player, enemy);
             if (!(edge <= 50) || !ActionManager.CanUseActionOnTarget(basic, (GameObject*)enemy.Address)) continue;
             if (edge <= 15) ++count;
-            if (edge < closest && InPvpSight(enemy)) (nearest, closest) = (enemy, edge);
+            if (edge <= 41) lowHp = Math.Min(lowHp, enemy.CurrentHp);
+            if (edge >= openDistance) continue;
+            var guarded = avoidGuarded && HasActiveGuard(enemy);
+            if ((guarded && edge >= closest) || !InPvpSight(enemy)) continue;
+            if (edge < closest) (nearest, closest) = (enemy, edge);
+            if (!guarded) (openTarget, openDistance) = (enemy, edge);
         }
         var gauge = LimitBreakController.Addresses.Instance.Value == 0 ? null : LimitBreakController.Instance();
         return new(player, visible, now, combat, job, use, role, GcdRemaining(manager), Health(player),
             nearest, closest, count, HurtParty(player, 25), gauge != null && gauge->BarUnits > 0 &&
-            gauge->CurrentUnits == gauge->BarUnits);
+            gauge->CurrentUnits == gauge->BarUnits, lowHp, openTarget);
     }
 
     // Independent of the virtual button and of which Wrath presets are enabled.
@@ -107,14 +117,19 @@ internal sealed unsafe partial class PvpCombatModule
         if (job == Mch.Job && cfg.PvpMachinistAllAttacks && f.FullGauge &&
             TryMachinistLimit(manager, player, visible, now, out var spite) && SendFull(manager, f, spite)) return;
         if (waitingForTurn) return;
-        if (combat && TryLimits(manager, f, self)) return;
+        if ((combat || cfg.PvpSmartLimit && f.FullGauge && HasBurstTarget(f, true)) &&
+            TryLimits(manager, f, self)) return;
         if (TrySupport(manager, f, self)) return;
         if (f.Nearest != null)
         {
+            Span<uint> buttons = stackalloc uint[17];
+            var actions = buttons[..JobActions(manager, f, self, buttons)];
+            if (cfg.PvpExecute && TryExecute(manager, f, self, buttons, actions.Length)) return;
+            if (waitingForTurn) return;
             if (job == Mch.Job && cfg.PvpMachinistAllAttacks && combat &&
                 (TryDetonate(manager, player, now) || TryUnplannedTurret(manager, player, visible, now))) return;
             if (TryRole(manager, f, self)) return;
-            if (TryJobButtons(manager, f, self)) return;
+            if (TryJobButtons(manager, f, self, actions)) return;
             if (waitingForTurn)
             {
                 diagnostics.Wait(RotationCheck.Turn);
@@ -123,6 +138,12 @@ internal sealed unsafe partial class PvpCombatModule
             }
         }
         var attackRange = data.GetExcelSheet<Skill>().GetRow(PvpTargetPolicy.BasicAttack(job)).Range;
+        if (f.Nearest != null && f.OpenTarget == null && cfg.PvpAvoidGuarded && f.Distance <= attackRange)
+        {
+            diagnostics.Wait(RotationCheck.Immune);
+            state = "敌人正在防御，等待破防、可斩杀技能或其他目标。";
+            return;
+        }
         var close = f.Distance <= attackRange;
         if (!close && TrySealRockMount(manager, player, now)) return;
         if (!close && (combat && TrySpeedStar(manager, player, false, now) || TrySprint(manager, player, now))) return;
@@ -180,16 +201,16 @@ internal sealed unsafe partial class PvpCombatModule
         return TryOffensiveButton(manager, f, self, f.Role);
     }
 
-    private bool TryJobButtons(ActionManager* manager, Field f, ReadOnlySpan<uint> self)
+    private int JobActions(ActionManager* manager, Field f, ReadOnlySpan<uint> self, Span<uint> actions)
     {
         var cfg = Preferences.Current;
-        var basic = PvpTargetPolicy.BasicAttack(f.Job);
+
         var chain = Full.Step(f.Job, manager->Combo.Action, manager->Combo.Timer);
         if (f.Job == War.Job) chain = WarriorAttack(manager, f.Player);
         if (f.Job == PvpPaladinPolicy.Job)
             chain = PvpPaladinPolicy.Step(manager->Combo.Action, manager->Combo.Timer, self);
         var buttons = Full.Buttons(f.Job);
-        Span<uint> actions = stackalloc uint[16];
+
         var n = 0;
         foreach (var button in buttons)
         {
@@ -212,13 +233,22 @@ internal sealed unsafe partial class PvpCombatModule
             if (step is > 0 and < PvpTargetPolicy.SingleTarget) actions[n++] = step;
             else if (step >= PvpTargetPolicy.SingleTarget) ++diagnostics.VirtualReturns;
         }
+        return n;
+    }
+
+    private bool TryJobButtons(ActionManager* manager, Field f, ReadOnlySpan<uint> self, Span<uint> actions)
+    {
+        var cfg = Preferences.Current;
+        var basic = PvpTargetPolicy.BasicAttack(f.Job);
         var sheet = data.GetExcelSheet<Skill>();
+        if (cfg.PvpSmartBurst && HasBurstTarget(f, false))
+            PvpTacticalPolicy.OrderBurst(actions, self, client.TerritoryType);
         // Spend transformed actions before their short-lived status disappears.
         // Alternate a GCD pass and a weave pass. A rejected candidate never
         // prevents a different ready button or an in-range basic attack.
         for (var phase = 0; phase < 4; ++phase)
         {
-            foreach (var id in actions[..n])
+            foreach (var id in actions)
             {
                 if (sheet.GetRowOrDefault(id) is not { } row || !CanTry(manager, f, row)) continue;
                 var weaponskill = row.CooldownGroup == 58 || row.AdditionalCooldownGroup == 58;

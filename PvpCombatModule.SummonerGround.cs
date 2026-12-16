@@ -94,6 +94,9 @@ internal sealed unsafe partial class PvpCombatModule
         Span<Vector3> foes = stackalloc Vector3[48], wounded = stackalloc Vector3[8];
         Span<uint> effects = stackalloc uint[64], members = stackalloc uint[8];
         var count = 0;
+        Span<ulong> foeIds = stackalloc ulong[foes.Length];
+        Span<Vector3> priority = stackalloc Vector3[48];
+        var urgent = 0;
         var injured = 0;
         var targeting = 0;
         var team = 0;
@@ -128,12 +131,22 @@ internal sealed unsafe partial class PvpCombatModule
             if (!pc.IsTargetable || count == foes.Length ||
                 !ActionManager.CanUseActionOnTarget(Smn.Ruin, (GameObject*)pc.Address)) continue;
             var statuses = effects[..CopyStatuses(pc, effects)];
-            if (Smn.Protected(statuses) || PvpMitigation.DamageTaken(Smn.Ruin, statuses, self) <= 0) continue;
+            // Comet may finish a guarded opponent. Summons and their delayed
+            // pet damage still cannot use that exception at submission time.
+            var cometFinish = comet && config.PvpAvoidGuarded && PvpGuardPolicy.Guarded(statuses) &&
+                !PvpGuardPolicy.Skip(true, Smn.Comet, pc.CurrentHp, pc.MaxHp, pc.ShieldPercentage,
+                    statuses, self, client.TerritoryType);
+            if (Smn.Protected(statuses) && !cometFinish || PvpMitigation.DamageTaken(Smn.Ruin, statuses, self) <= 0)
+                continue;
+            foeIds[count] = pc.GameObjectId;
             foes[count++] = pos;
+            if (limit && config.PvpSmartLimit && Awareness.Active &&
+                (FocusVotes(pc.EntityId, now) >= 2 || Awareness.Exposed(pc.EntityId)))
+                priority[urgent++] = pos;
             if (distance < nearest) { nearest = distance; nearby = pc; }
         }
         if (nearby == null || !limit && !comet) return false;
-        var plan = Smn.PickGround(origin, foes[..count], wounded[..injured], large, limit, comet);
+        var plan = Smn.PickGround(origin, foes[..count], wounded[..injured], large, limit, comet, priority[..urgent]);
         var id = plan.Action;
         if (id == 0 || data.GetExcelSheet<Skill>().GetRowOrDefault(id) is not { } row || !SummonerGroundRow(row) ||
             !TryPvpGround(origin, plan.Point, 30, out var point)) return false;
@@ -144,6 +157,15 @@ internal sealed unsafe partial class PvpCombatModule
         if (!RotationEnabled || manager->AnimationLock > 0 || manager->ActionQueued ||
             manager->AreaTargetingActionId != 0 || visibleTarget() != visible || hasSoftTarget() ||
             now < holdUntil || player.IsCasting || player.IsDead || player.ClassJob.RowId != Smn.Job) return true;
+        if (id != Smn.Phoenix && config.PvpAvoidGuarded)
+        {
+            // Validate the actual pack at the chosen point, not just the closest Wrath probe.
+            var valid = 0;
+            for (var i = 0; i < count; ++i)
+                if (Smn.Covered(id, point, foes.Slice(i, 1), out _) > 0 && GuardAllowsAction(id, foeIds[i]))
+                    ++valid;
+            if (valid < Smn.Required(id, large)) return false;
+        }
 
         submitting = true;
         try

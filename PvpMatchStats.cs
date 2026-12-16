@@ -6,7 +6,7 @@ namespace LocalToolkit;
 
 // Only the framework thread updates this ledger. Match delayed effects to a
 // confirmed request, never treat a missing reply as a rejection or a hit.
-internal sealed class PvpMatchStats
+internal sealed partial class PvpMatchStats
 {
     internal sealed class Row
     {
@@ -34,7 +34,7 @@ internal sealed class PvpMatchStats
 
     internal readonly record struct Reply(long At, uint Action, uint Sequence, uint Error = 0,
         int Hits = 0, long Damage = 0, bool OwnedTurret = false, bool OwnedPet = false, int? ScreamTargets = null);
-    private readonly record struct Request(long At, uint Action, uint Sequence);
+    private readonly record struct Request(long At, uint Action, uint Sequence, bool Execution = false);
     private readonly List<Request> open = [];
     private readonly Dictionary<uint, long> delayed = [];
     private readonly Dictionary<uint, Row> rows = [];
@@ -176,6 +176,7 @@ internal sealed class PvpMatchStats
             }
             var request = open[index];
             open.RemoveAt(index);
+            RecordExecutionReply(request, e);
             var current = last == request;
             if (current) last = null;
             var row = rows[id];

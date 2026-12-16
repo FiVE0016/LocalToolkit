@@ -43,6 +43,25 @@ internal sealed unsafe partial class PvpCombatModule
         return false;
     }
 
+    // The combat scan only considers attackable targets within 50y. Travel must
+    // also account for mounted, untargetable or obscured enemies beyond that scan.
+    private bool ClearToMount(IPlayerCharacter player)
+    {
+        if (ActionManager.MemberFunctionPointers.ClassifyTarget == null) return false;
+        var origin = player.Position;
+        foreach (var obj in objects.CharacterManagerObjects)
+        {
+            if (obj is not IPlayerCharacter { Address: not 0, IsDead: false, CurrentHp: > 0 } other ||
+                other.EntityId is 0 or 0xE0000000 || other.EntityId == player.EntityId ||
+                !PvpMountWindow.InsideRadius(origin, other.Position)) continue;
+            if (ActionManager.ClassifyTarget((Character*)other.Address) != ActionManager.TargetCategory.Enemy)
+                continue;
+            diagnostics.Mount.HoldForEnemy();
+            return false;
+        }
+        return true;
+    }
+
     // Reached only after higher-priority actions have had a chance. Seal Rock
     // allows riders to keep moving and to remount while the combat flag lingers.
     private bool TrySealRockMount(ActionManager* manager, IPlayerCharacter player, long now)
@@ -70,7 +89,7 @@ internal sealed unsafe partial class PvpCombatModule
         if (manager->GetActionStatus(type, id, NoMountTarget) != 0) return false;
         if (!map->IsPlayerMoving || !InPvp() || RiddenMount != 0 || manager->ActionQueued ||
             player.IsCasting || player.IsDead || manager->AnimationLock > 0 || manager->AreaTargetingActionId != 0 ||
-            hasSoftTarget() || now < holdUntil) return false;
+            hasSoftTarget() || now < holdUntil || !ClearToMount(player)) return false;
 
         submitting = true;
         try

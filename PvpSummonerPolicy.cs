@@ -59,25 +59,26 @@ internal static class PvpSummonerPolicy
     // Try occupied ground and the mean of each local cluster. This bounds
     // Frontline work to two scores per player, without a cubic pair search.
     internal static GroundPlan PickGround(Vector3 origin, ReadOnlySpan<Vector3> enemies,
-        ReadOnlySpan<Vector3> injured, bool large, bool limit, bool comet)
+        ReadOnlySpan<Vector3> injured, bool large, bool limit, bool comet, ReadOnlySpan<Vector3> priority = default)
     {
         if (enemies.IsEmpty || !float.IsFinite(origin.LengthSquared())) return default;
         if (limit)
         {
             var rescue = Find(Phoenix, origin, injured, large);
             if (rescue.Action != 0) return rescue;
-            var attack = Find(Bahamut, origin, enemies, large);
+            var attack = Find(Bahamut, origin, enemies, large, priority);
             if (attack.Action != 0) return attack;
         }
         return comet ? Find(Comet, origin, enemies, large) : default;
     }
 
-    private static GroundPlan Find(uint action, Vector3 origin, ReadOnlySpan<Vector3> players, bool large)
+    private static GroundPlan Find(uint action, Vector3 origin, ReadOnlySpan<Vector3> players, bool large, ReadOnlySpan<Vector3> priority = default)
     {
         var minimum = Required(action, large);
         if (players.Length < minimum) return default;
         var diameter = action == Comet ? 20 : 30;
         GroundPlan best = default;
+        var bestUrgent = 0;
         foreach (var p in players)
         {
             var sum = Vector3.Zero;
@@ -96,7 +97,10 @@ internal static class PvpSummonerPolicy
                 if (!float.IsFinite(range)) continue;
                 if (range > 29.8f) point = origin + (point - origin) * (29.8f / range);
                 var count = Covered(action, point, players, out var spread);
-                if (count < minimum || count < best.Count || count == best.Count && spread >= best.Spread) continue;
+                if (count < minimum || count < best.Count) continue;
+                var urgent = priority.IsEmpty ? 0 : Covered(action, point, priority, out _);
+                if (count == best.Count && (urgent < bestUrgent || urgent == bestUrgent && spread >= best.Spread)) continue;
+                bestUrgent = urgent;
                 best = new(action, point, count, spread);
             }
         }

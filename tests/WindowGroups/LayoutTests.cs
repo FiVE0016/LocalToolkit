@@ -21,6 +21,15 @@ internal static unsafe partial class Program
             return links.Single(link => ReferenceEquals(Read(link, "Topic"), topic));
         }
         string Title(object link) => (string)Read(Read(link, "Topic")!, "Title")!;
+        foreach (var key in new[] { "MarketHover", "MarketSplitQuality" })
+        {
+            var market = Link(key, "MaintenanceHelpTopics");
+            Check(Read(market, "Page")!.ToString() == "Items" && (string?)Read(market, "Header") == "国服比价",
+                "market hover and quality search open the market panel");
+        }
+        var launcher = Link("Launcher", "MaintenanceHelpTopics");
+        Check(Read(launcher, "Page")!.ToString() == "Launcher" && Title(launcher).Contains("插件速启"),
+            "launcher search and favorites target the plugin grid");
         var gearset = Link("BestGearset", "MaintenanceHelpTopics");
         Check(Read(gearset, "Page")!.ToString() == "Items" &&
             (string?)Read(gearset, "Header") == "套装更新" && Title(gearset).Contains("最强装备"),
@@ -44,7 +53,10 @@ internal static unsafe partial class Program
         HashSet<string> Favorites(object c) => (HashSet<string>)Read(c, "FavoriteTools")!;
         object Copy() => type.GetMethod("Copy", B)!.Invoke(original, null)!;
         Favorites(original).Add(Title(combat));
+        Check(Read(original, "LauncherShowNames") is true, "launcher names on by default");
+        Write(original, "LauncherShowNames", false);
         var copy = Copy();
+        Check(Read(copy, "LauncherShowNames") is false, "launcher name preference copied");
         Favorites(copy).Remove(Title(combat));
         Favorites(copy).Add(Title(stats));
         Check(Favorites(original).SetEquals([Title(combat)]) && Favorites(copy).SetEquals([Title(stats)]),

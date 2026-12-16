@@ -155,7 +155,7 @@ internal sealed unsafe partial class PvpCombatModule
                 actions.GetRowOrDefault(War.HeavySwing) is not { } basic || !IsHostile(basic, War.Job, true) ||
                 Choose(player, basic, visible, false, radius, probe: true, warriorCircle: id) is not { } target ||
                 !War.Known(resolver.Recommend(target)) || visibleTarget() != visible) return false;
-            return TrySupplement(manager, player, id, now);
+            return TrySupplement(manager, player, id, now, contact: target.GameObjectId);
         }
     }
 

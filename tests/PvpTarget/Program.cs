@@ -8,7 +8,15 @@ void Check(bool ok, string label)
     checks++;
 }
 
+ExecutionTests.Run(Check);
+ExecutionReceiptTests.Run(Check);
+CadenceTests.Run(Check);
+AwarenessTests.Run(Check);
+RadarAlertTests.Run(Check);
+RadarLayoutTests.Run(Check);
+TacticalTests.Run(Check);
 MitigationTests.Run(Check);
+GuardPolicyTests.Run(Check);
 RecommendationTests.Run(Check);
 AbilityTests.Run(Check);
 WarriorTests.Run(Check);

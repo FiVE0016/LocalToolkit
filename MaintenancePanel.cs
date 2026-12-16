@@ -10,6 +10,7 @@ internal static partial class MaintenancePanel
     private static string? panelSaveError;
     private static string? aoeSaveError;
     private static string? developerNoticeSaveError;
+    private static string? marketHoverError, marketSplitError;
     private static string? gearsetSaveError;
     private static string? bossPvpSaveError;
     private static string? bossFollowSaveError;
@@ -370,8 +371,21 @@ internal static partial class MaintenancePanel
     }
 
     internal static void DrawItems(AutoPotionModule? autoPotion, GlamourOutfitModule? glamourOutfits,
-        CabinetAutoStore? cabinetAutoStore, ToolboxPreferences preferences, AutoGearsetModule? autoGearset)
+        CabinetAutoStore? cabinetAutoStore, ToolboxPreferences preferences, AutoGearsetModule? autoGearset,
+        MarketPriceModule? marketPrices)
     {
+        if (ToolboxUi.Header("国服比价"))
+        {
+            DrawCombatOption(preferences, null, MaintenanceHelpTopics.MarketHover,
+                MaintenanceHelpTopics.MarketHover.Title, static c => c.MarketHover,
+                static (c, v) => c.MarketHover = v, ref marketHoverError);
+            DrawCombatOption(preferences, null, MaintenanceHelpTopics.MarketSplitQuality,
+                MaintenanceHelpTopics.MarketSplitQuality.Title, static c => c.MarketSplitQuality,
+                static (c, v) => c.MarketSplitQuality = v, ref marketSplitError);
+            ImGui.TextWrapped("按国服所有大区的在售单价排序。同价挂单保留，报价来自 Universalis，可能有延迟。");
+            if (marketPrices == null) ImGui.TextWrapped("国服比价未加载，请查看卫月日志。");
+        }
+
         if (ToolboxUi.Header("套装更新"))
         {
             var enabled = preferences.Current.AutoBestGearset;

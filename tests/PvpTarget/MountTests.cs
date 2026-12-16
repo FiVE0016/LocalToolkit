@@ -9,6 +9,18 @@ internal static class MountTests
             check(PvpMountWindow.Enabled((flag & 1) != 0, (flag & 2) != 0, (flag & 4) != 0, zone, (flag & 8) != 0)
                 == (zone == 431 && flag == 7), $"Seal Rock only / active match / both switches {zone} {flag}");
 
+        var origin = new System.Numerics.Vector3(100, 30, -100);
+        check(PvpMountWindow.InsideRadius(origin, new(100, 30, -100)), "overlapping enemy");
+        check(PvpMountWindow.InsideRadius(origin, new(0.01f, 30, -100)), "enemy beyond the 50y combat scan");
+        check(PvpMountWindow.InsideRadius(origin, new(200, 30, -100)), "exactly 100y");
+        check(PvpMountWindow.InsideRadius(origin, new(40, -55, -180)), "horizontal 60/80 boundary on different floors");
+        check(!PvpMountWindow.InsideRadius(origin, new(200.01f, 30, -100)), "just outside the radius");
+        check(!PvpMountWindow.InsideRadius(origin, new(180, 30, -180)), "radial rather than square check");
+        var threats = new PvpMatchDiagnostics();
+        threats.Mount.HoldForEnemy();
+        check(threats.HasChecks && threats.Mount.Attempts == 0 && !threats.Mount.Pending &&
+            threats.RotationText().Contains("100 米内有敌人，跳过 1 次检查"), "enemy hold is not a mount request");
+        check(threats.Mount.CanRequest(100, true, false), "no extra delay once the enemy leaves");
         var diag = new PvpMatchDiagnostics();
         var w = diag.Mount;
         check(w.Summary == "" && !w.ProtectOpening(100), "no spurious protection on entry");

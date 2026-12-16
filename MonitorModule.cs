@@ -183,7 +183,7 @@ public sealed unsafe class MonitorModule : IDisposable
         hook!.Original(casterEntityId, casterPtr, targetPos, header, effects, targetEntityIds);
         // Share the existing receiver. Never retain pointers, query game objects
         // or invoke a skill here. Party and action checks run on the framework.
-        try { PvpObserver?.ObserveResult(casterEntityId, header, effects); }
+        try { PvpObserver?.ObserveResult(casterEntityId, header, effects, targetEntityIds); }
         catch (Exception ex) { log.Debug("[PvP] 无法读取技能回执。{Error}", DiagnosticPrivacy.Error(ex)); }
         if (PvpObserver is { WatchingFocus: true } pvp && header != null && effects != null &&
             targetEntityIds != null && header->ActionType == ActionTypeAction && header->NumTargets == 1)

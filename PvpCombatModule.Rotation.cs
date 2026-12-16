@@ -19,6 +19,7 @@ internal sealed unsafe partial class PvpCombatModule
     private PvpWrathResolver? resolver;
     private readonly PvpWrathMode wrathMode = new();
     private long nextProbe;
+    private readonly PvpCadence cadence = new();
 
     private static bool CanQueryActions() =>
         ActionManager.MemberFunctionPointers.GetAdjustedActionId != null &&
@@ -72,7 +73,8 @@ internal sealed unsafe partial class PvpCombatModule
             !condition[ConditionFlag.BetweenAreas] && !condition[ConditionFlag.BetweenAreas51])
             wrathMode.Update(pi, log, now, client.IsPvP, CurrentJob);
         UpdateIcon(now);
-        if (pendingObservation == 0 && now < nextTick) return;
+        RefreshAwareness(now);
+        if (pendingObservation == 0 && now < nextTick && !cadence.Due(now)) return;
         try
         {
             if (pendingObservation != 0)
@@ -83,10 +85,26 @@ internal sealed unsafe partial class PvpCombatModule
                     log.Information("[PvP] 技能 {Action} 提交后的下一次检查，主目标仍为空 {Empty}。",
                         action, visibleTarget() == 0);
             }
-            if (now < nextTick) return;
+            if (now < nextTick)
+            {
+                // Only a previously observed lock/cooldown boundary can wake us early.
+                // Never rescan the battlefield on a speculative wake-up.
+                if (!cadence.Due(now) || !RotationEnabled || !Preferences.Current.PvpFastCadence ||
+                    !client.IsPvPExcludingDen || completed || !InPvp() || !daily.Ready || daily.Maintenance ||
+                    now < holdUntil || now < failedUntil || !CanQueryActions()) return;
+                var probe = ActionManager.Instance();
+                if (probe == null || !cadence.Released(probe->AnimationLock,
+                    probe->CastActionId != 0 && probe->CastTimeTotal > probe->CastTimeElapsed ||
+                    condition[ConditionFlag.Casting] || objects.LocalPlayer?.IsCasting != false,
+                    probe->ActionQueued, probe->AreaTargetingActionId != 0,
+                    cadence.WaitGcd ? GcdRemaining(probe) : 0)) return;
+            }
+            cadence.Reset();
             RefreshMatch(now);
             RefreshFocus(now);
-            nextTick = now + (RotationEnabled || watchingFocus ? 90 : 1000);
+            var fast = Preferences.Current.PvpFastCadence;
+            nextTick = now + PvpCadence.Interval(fast, client.IsPvP && !completed, RotationEnabled, watchingFocus);
+            fast &= client.IsPvPExcludingDen;
             if (wrath != null && (!client.IsPvP || (!RotationEnabled && pi.GetPlugin(wrath) is not { IsLoaded: true })))
                 ClearWrath();
             var waitingForMount = WaitingForMount(now);
@@ -167,6 +185,10 @@ internal sealed unsafe partial class PvpCombatModule
                     diagnostics.Wait(guarding ? RotationCheck.Guard : casting ? RotationCheck.Casting :
                         manager->ActionQueued ? RotationCheck.Queue : locked ? RotationCheck.Locked :
                         now < holdUntil ? RotationCheck.Manual : RotationCheck.Other);
+                if (fast && !guarding && !pausedBySheath && !manager->ActionQueued &&
+                    manager->AreaTargetingActionId == 0 && now >= holdUntil && (casting || locked))
+                    nextTick = now + cadence.WatchBusy(now, manager->AnimationLock, manager->CastActionId == 0
+                        ? 0 : Math.Max(0, manager->CastTimeTotal - manager->CastTimeElapsed));
                 state = client.TerritoryType == Den && !practice ? "狼狱木人自动练习未开启。" :
                     pausedBySheath ? "已收刀，等待拔刀。" : guarding ? "防御中，自动循环暂停。" :
                     now < holdUntil ? "等待手动操作结束。" : "等待技能或队列空闲。";
@@ -189,6 +211,9 @@ internal sealed unsafe partial class PvpCombatModule
                 return;
             }
             Rotate(manager, player, now);
+            // All submission paths reserve their own delay. Never shorten it.
+            if (fast && nextTick == now + PvpCadence.NormalMs && condition[ConditionFlag.InCombat])
+                cadence.WatchGcd(now, GcdRemaining(manager));
         }
         catch (Exception ex) { ClearWrath(); Report(ex); }
     }
@@ -215,7 +240,8 @@ internal sealed unsafe partial class PvpCombatModule
 
     // The game's selected target is only a preference. It is never required
     // for a cast and is never set, cleared or restored by the PvP module.
-    private readonly record struct Plan(uint Action, ulong Target, ulong Enemy, bool SkippedOnslaught = false);
+    private readonly record struct Plan(uint Action, ulong Target, ulong Enemy, bool SkippedOnslaught = false,
+        bool SupportOnly = false);
 
     private bool PlanCombo(ActionManager* manager, IPlayerCharacter player, ulong preferred, bool automatic,
         out Plan plan)
@@ -227,6 +253,7 @@ internal sealed unsafe partial class PvpCombatModule
             return false;
 
         var candidate = Choose(player, basic, preferred, false, probe: true, opening: automatic);
+        var guardedProbe = candidate == null && automatic && probeImmune && Preferences.Current.PvpAvoidGuarded;
         var autoWar = automatic && job == War.Job;
         uint extension = 0;
         if (autoWar && candidate == null)
@@ -275,6 +302,25 @@ internal sealed unsafe partial class PvpCombatModule
                 ranged.Range > basic.Range && IsHostile(ranged, job, automatic))
                 candidate = Choose(player, ranged, preferred, false, probe: true);
         }
+        // Drill is on its own button. A blocked Charged Blast must not keep
+        // an otherwise usable Drill from ever reaching the Wrath weave path.
+        if (candidate == null && guardedProbe && fullMch && !waitingForTurn && GcdRemaining(manager) <= 0 &&
+            (rejectedAction != Mch.Drill || Environment.TickCount64 >= retryRejected) &&
+            manager->GetAdjustedActionId(Mch.Drill) == Mch.Drill &&
+            actions.GetRowOrDefault(Mch.Drill) is { } drill && IsHostile(drill, job, true) &&
+            Choose(player, drill, preferred, false, probe: true) is { } victim && HasActiveGuard(victim) &&
+            manager->GetActionStatus(ActionType.Action, Mch.Drill, victim.GameObjectId) is 0 or 565 &&
+            Mch.PlayerSkill(resolver!.Recommend(victim)) &&
+            Choose(player, drill, preferred, true, only: victim.GameObjectId) != null)
+        {
+            plan = new(Mch.Drill, victim.GameObjectId, victim.GameObjectId);
+            return true;
+        }
+        if (guardedProbe && waitingForTurn) return false;
+        // A blocked opener can still transform into a lethal skill. This probe
+        // grants no cast permission. Re-rank and validate the resolved ID below.
+        if (candidate == null && guardedProbe)
+            candidate = Choose(player, basic, preferred, false, probe: true, guardHint: true);
         if (candidate == null)
         {
             if (automatic)
@@ -391,7 +437,8 @@ internal sealed unsafe partial class PvpCombatModule
             // including behind the player. Do not turn to use the shield.
             var chosen = Choose(player, self ? basic : row, preferred, automatic && !self, self ? row.EffectRange : 0,
                 probe: autoWar && self && id == War.Bloodwhetting, only: autoWar && !circle ? enemyId : 0,
-                warriorCircle: circle ? id : 0, frontlinePull: autoWar && extension == War.Blota && FrontlinePull());
+                warriorCircle: circle ? id : 0, frontlinePull: autoWar && extension == War.Blota && FrontlinePull(),
+                selfAction: self ? id : 0);
             if (chosen == null)
                 return automatic && Blocked(id, selectionFailure, "技能射程、视线或目标状态检查");
             if (chosen.GameObjectId != enemyId)

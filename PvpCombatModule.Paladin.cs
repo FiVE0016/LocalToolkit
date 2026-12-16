@@ -32,7 +32,8 @@ internal sealed unsafe partial class PvpCombatModule
             if (Pld.ProtectAlly(ally.CurrentHp, ally.MaxHp, Vector3.DistanceSquared(player.Position, ally.Position),
                     statuses[..CopyStatuses(ally, statuses)])) ++injured;
         }
-        if (!Pld.UsePhalanx(player.CurrentHp, player.MaxHp, injured, gauge->CurrentUnits, gauge->BarUnits, self) ||
+        if (!Pld.UsePhalanx(player.CurrentHp, player.MaxHp, injured, gauge->CurrentUnits, gauge->BarUnits, self,
+                Preferences.Current.PvpSmartLimit && Awareness.Active && Awareness.Attackers >= 2 && Awareness.ShouldGuard) ||
             data.GetExcelSheet<Skill>().GetRowOrDefault(Pld.Phalanx) is not { IsPvP: true, ClassJob.RowId: Pld.Job,
                 ActionCategory.RowId: 15, CanTargetSelf: true, AffectsPosition: false, TargetArea: false, EffectRange: 15 } ||
             manager->GetActionStatus(ActionType.Action, Pld.Phalanx, player.GameObjectId) != 0) return false;

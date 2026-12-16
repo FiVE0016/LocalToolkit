@@ -75,7 +75,7 @@ internal static class PvpTargetPolicy
     }
 
     internal readonly record struct Rank(double Hp, bool Current, float Distance, ulong Id, int Focus = 0,
-        bool Leaving = false, int Coverage = 0)
+        bool Leaving = false, int Coverage = 0, bool Lethal = false, int Window = 0, int LimitPriority = 0)
     {
         internal bool BetterTurnThan(Rank previous, bool preferCurrent, uint code, bool directional,
             float reach, float dot) => PvpAbilityPolicy.MayFace(code, directional, Distance, reach, dot) &&
@@ -86,9 +86,14 @@ internal static class PvpTargetPolicy
             if (!double.IsFinite(Hp) || !float.IsFinite(Distance)) return false;
             if (other.Id == 0) return true;
             if (preferCurrent && Current != other.Current) return Current;
+            if (LimitPriority != other.LimitPriority) return LimitPriority > other.LimitPriority;
+            if (Lethal != other.Lethal) return Lethal;
             if (Focus != other.Focus) return Focus > other.Focus;
             if (Leaving != other.Leaving) return !Leaving;
             if (Coverage != other.Coverage) return Coverage > other.Coverage;
+            // A short opening is only a tiebreaker among similarly injured targets.
+            if (Window != other.Window && Math.Floor(Hp / 10000) == Math.Floor(other.Hp / 10000))
+                return Window > other.Window;
             if (Hp != other.Hp) return Hp < other.Hp;
             if (Current != other.Current) return Current;
             return Distance != other.Distance ? Distance < other.Distance : Id < other.Id;

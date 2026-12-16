@@ -28,7 +28,7 @@ internal sealed class PvpMatchDiagnostics
     internal long FullMs { get; private set; }
     internal long BestRestMs { get; private set; }
     private bool hasChecks;
-    internal bool HasChecks => hasChecks || Mount.Attempts != 0;
+    internal bool HasChecks => hasChecks || Mount.Attempts != 0 || Mount.EnemyHolds != 0;
     private readonly int[] waits = new int[Enum.GetValues<RotationCheck>().Length];
     private static readonly string[] WaitLabels =
         ["手动让行", "咏唱", "技能队列", "动作锁或选地", "防御", "等回执", "软目标", "受控", "Wrath 未就绪",
