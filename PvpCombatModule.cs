@@ -36,7 +36,7 @@ internal sealed unsafe partial class PvpCombatModule : IDisposable
     private int summonerMountains, summonerWinds;
     private bool iconReady;
     private long nextIconProbe;
-    private bool disposed, submitting, routing;
+    private bool disposed, submitting, routing, wasLoggedIn;
     private long nextTick, holdUntil, failedUntil, nextReport;
     private int redirected, submitted;
     private string state = "自动循环已关闭。";
@@ -85,10 +85,14 @@ internal sealed unsafe partial class PvpCombatModule : IDisposable
         if (!commands.AddHandler(Command, new CommandInfo(OnCommand)
             { AllowedInMacros = true, HelpMessage = "PvP 自动循环总开关。热键栏宏 /ltpvp toggle，另支持 on / off / status / stats。" }))
             throw new InvalidOperationException("命令 /ltpvp 已占用。");
+        wasLoggedIn = client.IsLoggedIn;
+        RotationEnabled = SessionEnabled(false, wasLoggedIn, preferences.Current.PvpStartEnabled, false);
+        if (RotationEnabled) state = "等待检查 PvP 连击。";
         client.TerritoryChanged += OnZone;
         duties.DutyCompleted += OnCompleted;
         framework.Update += Update;
-        log.Information("[PvP] 按键选敌 {Enabled}，自动循环关闭。", preferences.Current.PvpTargeting);
+        log.Information("[PvP] 按键选敌 {Enabled}，自动循环{State}，登录和重载时开启 {Startup}。",
+            preferences.Current.PvpTargeting, RotationEnabled ? "开启" : "关闭", preferences.Current.PvpStartEnabled);
         log.Information("[PvP] 跟随队友集火 {Focus}，自动防御 {Guard}，血量骤降时提前防御 {Burst}，常规阈值 {Threshold}%。",
             preferences.Current.PvpFocusFire, preferences.Current.PvpAutoGuard, preferences.Current.PvpBurstGuard,
             preferences.Current.PvpGuardThreshold);
@@ -140,7 +144,7 @@ internal sealed unsafe partial class PvpCombatModule : IDisposable
         var mode = Preferences.Current.PvpWhileSheathed ? "收刀也输出" : "收刀暂停";
         var summary = RotationEnabled ? $"PvP 自动循环已开启，{mode}。" : "PvP 自动循环已关闭。";
         chat.Print(arg.Length == 0 || arg.Equals("status", StringComparison.OrdinalIgnoreCase)
-            ? summary + Status : summary);
+            ? summary + (Preferences.Current.PvpStartEnabled ? "登录和重载时自动开启。" : "登录和重载时保持关闭。") + Status : summary);
     }
 
     private bool InPvp() => client.IsLoggedIn && client.IsPvP && client.TerritoryType != 0 &&

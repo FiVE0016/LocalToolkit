@@ -258,9 +258,18 @@ internal static class ToolboxHelp
         ],
         Scope: "需开启按键选敌或自动循环。只影响技能的攻击对象，不切换主目标。狼狱木人练习不使用集火规则。");
 
+    internal static readonly HelpTopic PvpStartEnabled = new(
+        "登录或重载时开启 PvP 自动循环",
+        "在「PvP → 职业 → 全职业通用」开启后，登录角色或重新加载工具箱时自动打开总开关。新配置默认关闭。",
+        [
+            "这项设置会保存。更改后从下次登录或重载起生效，当前总开关可用 /ltpvp on 或 /ltpvp off 调整。",
+            "手动暂停后，切图、重新排队和进入新对局都不会自行开启。下次登录或重载时按保存的设置执行。",
+            "仅在适用的 PvP 场景执行循环，狼狱停船场还需开启木人练习。若允许收刀输出，进入射程就可能主动开战。",
+        ]);
+
     internal static readonly HelpTopic PvpRotation = new(
-        "PvP 自动循环（仅本次加载）",
-        "在「PvP」页勾选总开关或输入 /ltpvp on 后，工具箱会自动选敌和施放技能。默认需要拔刀。重新加载工具箱后需再次开启。",
+        "PvP 自动循环总开关",
+        "在「PvP」页勾选总开关或输入 /ltpvp on 后，工具箱会自动选敌和施放技能。默认需要拔刀。可在「职业 → 全职业通用」设置登录或重载时自动开启。",
         [
             "正式对局默认使用「全职业自动技能」，按游戏当前可用的技能独立选技。关闭此项后，原有职业专用模式需要在 WrathCombo 1.0.4.29 开启对应的 PvP 连击和自定义单体输出键。",
             "点击「复制总开关宏」，在游戏中创建一个宏，把复制的 /ltpvp toggle 粘贴到正文，再将宏拖到热键栏。每点一次切换面板上的同一个总开关。收刀设置只影响开启后的行为。",
@@ -282,13 +291,13 @@ internal static class ToolboxHelp
             "连按普通输出键时，自动循环优先。净化、防御、自愈和各职业的专用选项仍按你的设置执行。",
             "关闭本项可恢复原有职业专用模式。此时请在 WrathCombo 开启当前职业的 PvP 连击和自定义单体输出键。要停止全部自动操作，请关闭总开关或输入 /ltpvp off。",
         ],
-        Scope: "主面板与战斗小窗共用此设置。设置会保存，重新加载后自动循环总开关仍然关闭。本项不影响狼狱木人练习和 PvE。");
+        Scope: "主面板与战斗小窗共用此设置。设置会保存，登录时是否启动由「登录或重载时开启 PvP 自动循环」决定。本项不影响狼狱木人练习和 PvE。");
 
     internal static readonly HelpTopic PvpWhileSheathed = new(
         "收刀时也自动循环",
         "允许所有职业的 PvP 自动循环在收刀时继续工作。默认关闭。开启后即使没有选中敌人，靠近有效目标也可能主动开战。",
         [
-            "本项会保存。每次加载工具箱后，仍需勾选「PvP 自动循环（仅本次加载）」或输入 /ltpvp on。",
+            "本项会保存。总开关可以在登录时自动开启，也可以用 /ltpvp on 手动开启。",
             "收刀时沿用当前选敌和手动优先设置，目标栏为空时仍保持为空。进入战斗后，已启用的生存和补充技能也能在收刀时使用。",
             "开启本项后，收刀不会暂停循环。要停止自动操作，请关闭 PvP 自动循环总开关或输入 /ltpvp off。",
         ],
@@ -380,7 +389,7 @@ internal static class ToolboxHelp
             "先启用当前职业的 WrathCombo PvP 连击和自定义单体输出键，再勾选本项、开启自动循环。默认在木人附近拔刀后开始，开启「收刀时也自动循环」后靠近木人也可能开始。",
             "只想手动测试时，开启按键选敌即可，无需开启本项或自动循环。",
         ],
-        Scope: "狼狱停船场的选敌范围限于木人，不选择其他玩家。本项保留设置，自动循环仍需每次加载后手动开启。");
+        Scope: "狼狱停船场的选敌范围限于木人，不选择其他玩家。本项保留设置，练习时仍需打开自动循环总开关。");
 
     private const string PvpCombatOnly = "设置会保留。仅在 PvP 自动循环开启且处于战斗中时生效。默认需要拔刀，勾选「收刀时也自动循环」后收刀时也能使用。防御期间暂停出招。";
 
@@ -674,7 +683,7 @@ internal static class ToolboxHelp
         ]),
         ("PvP · 选敌与自动循环",
         [
-            PvpTargeting, PvpPreferSelected, PvpFocusFire, PvpRotation, PvpAllSkills, PvpWhileSheathed, PvpMachinistAllAttacks,
+            PvpTargeting, PvpPreferSelected, PvpFocusFire, PvpRotation, PvpStartEnabled, PvpAllSkills, PvpWhileSheathed, PvpMachinistAllAttacks,
             PvpMachinistStableIcon, PvpSealRockStableIcon, PvpSummonerLimit, PvpSummonerComet, PvpPaladinLimit, PvpWarriorLimit,
             PvpWarriorFrontlinePull, PvpPractice,
         ]),

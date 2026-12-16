@@ -60,6 +60,13 @@ internal sealed unsafe partial class PvpCombatModule
     private void Update(IFramework sender)
     {
         if (disposed || sender.IsFrameworkUnloading) return;
+        var loggedIn = client.IsLoggedIn;
+        if (wasLoggedIn != loggedIn)
+        {
+            var desired = SessionEnabled(wasLoggedIn, loggedIn, Preferences.Current.PvpStartEnabled, RotationEnabled);
+            wasLoggedIn = loggedIn;
+            if (desired != RotationEnabled) ToggleRotation();
+        }
         var now = Environment.TickCount64;
         if (client.IsLoggedIn && client.TerritoryType != 0 && daily.Ready && !daily.Maintenance &&
             !condition[ConditionFlag.BetweenAreas] && !condition[ConditionFlag.BetweenAreas51])
@@ -89,7 +96,7 @@ internal sealed unsafe partial class PvpCombatModule
                 if (statsOwner != 0) diagnostics.Wait(RotationCheck.Unavailable);
                 return;
             }
-            if (!client.IsLoggedIn) { ToggleRotation(); return; }
+            if (!loggedIn) return;
             if (waitingForMount) return;
             if (!InPvp() || completed)
             {

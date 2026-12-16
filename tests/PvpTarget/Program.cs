@@ -84,6 +84,14 @@ Check(!Rotate(manual: true), "respect manual action");
 Check(!Rotate(zone: Den, practice: true, manual: true), "respect manual action during practice");
 
 Check(ToggleMacro == "/ltpvp toggle", "hotbar macro is a single command with a space before its argument");
+foreach (var start in new[] { false, true })
+{
+    Check(SessionEnabled(false, true, start, !start) == start, "login or reload applies startup preference");
+    Check(!SessionEnabled(true, false, start, true), "logout disables live rotation");
+    Check(!SessionEnabled(false, false, start, true), "no startup on title screen");
+    Check(!SessionEnabled(true, true, start, false), "manual off survives zoning and new matches");
+    Check(SessionEnabled(true, true, start, true), "manual on survives zoning and new matches");
+}
 var macroArgument = ToggleMacro[(ToggleMacro.IndexOf(' ') + 1)..];
 foreach (var initial in new[] { false, true })
 {

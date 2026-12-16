@@ -12,7 +12,7 @@ internal static partial class MaintenancePanel
     private static PvpPage pvpPage;
     private static uint pvpPreviewJob;
     private static uint? pvpLastJob;
-    private static string? pvpSaveError, pvpAllSkillsError;
+    private static string? pvpSaveError, pvpAllSkillsError, pvpStartError;
     private static string? pvpTargetingError, pvpPreferSelectedError, pvpPracticeError;
     private static string? pvpFocusFireError, pvpBurstGuardError;
     private static string? pvpSheathedError, pvpMachinistError, pvpSprintError, pvpElixirError;
@@ -149,7 +149,7 @@ internal static partial class MaintenancePanel
         if (ImGui.IsItemHovered())
             ImGui.SetTooltip(Environment.TickCount64 < pvpMacroCopiedUntil
                 ? "已复制 /ltpvp toggle。"
-                : "将 /ltpvp toggle 粘贴到游戏宏，拖到热键栏即可切换。重新加载后总开关关闭。");
+                : "将 /ltpvp toggle 粘贴到游戏宏，拖到热键栏即可切换，不改变登录时的设置。");
     }
 
     private static void DrawPvpText(string text)
@@ -219,7 +219,9 @@ internal static partial class MaintenancePanel
         DrawPvpAbilities(preferences);
         ImGui.TextWrapped("职能技按纷争前线或烈羽争锋中实际装备的技能施放。工具箱不会更换你的选择。");
         ImGui.Spacing();
-        ImGui.TextWrapped("重新加载工具箱后，自动循环总开关默认关闭。");
+        DrawCombatOption(preferences, null, ToolboxHelp.PvpStartEnabled,
+            "登录或重载时开启 PvP 自动循环", static c => c.PvpStartEnabled,
+            static (c, value) => c.PvpStartEnabled = value, ref pvpStartError);
     }
 
     private static void DrawPvpJobOptions(ToolboxPreferences preferences, uint job, bool quick, WrathPvpMonkFix? monk = null)

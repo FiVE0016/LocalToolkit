@@ -30,6 +30,7 @@ public sealed class Configuration : IPluginConfiguration
     public bool QuickPanelOnTop { get; set; }
     public bool AutoAoePosition { get; set; }
     public bool WrathPvpMonkFix { get; set; }
+    public bool PvpStartEnabled { get; set; }
     public bool PvpTargeting { get; set; }
     public bool PvpPreferSelected { get; set; }
     public bool PvpFocusFire { get; set; }

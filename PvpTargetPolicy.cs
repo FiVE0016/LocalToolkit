@@ -21,6 +21,11 @@ internal static class PvpTargetPolicy
     internal static bool DeferManualPause(uint button, bool targeting, ulong visible, ulong target) =>
         targeting && button == SingleTarget && visible == 0 && target is 0 or 0xE0000000;
 
+    // Consult the saved preference only when starting a new session. A command or
+    // panel change takes precedence for the rest of this login, across all zones.
+    internal static bool SessionEnabled(bool wasLoggedIn, bool loggedIn, bool startEnabled, bool current) =>
+        loggedIn && (wasLoggedIn ? current : startEnabled);
+
     internal static bool? SessionSwitch(string argument, bool current) => argument.Trim().ToLowerInvariant() switch
     {
         "on" => true, "off" => false, "toggle" => !current,

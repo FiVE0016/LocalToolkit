@@ -116,6 +116,12 @@ internal static unsafe partial class Program
             Check(Page("PvpSealRockMount").Contains("改用随机坐骑") && Read(combat, "RotationEnabled") is false,
                 "active mount preference exposes mount choices without enabling the rotation");
             cfg.GetType().GetProperty("PvpSealRockMount")!.SetValue(cfg, false);
+            Check(Read(cfg, "PvpStartEnabled") is false && Page("PvpStartEnabled").Contains("登录或重载时开启 PvP 自动循环"),
+                "startup preference is available and opt-in");
+            cfg.GetType().GetProperty("PvpStartEnabled")!.SetValue(cfg, true);
+            Check(Page("PvpStartEnabled").Contains("登录或重载时开启 PvP 自动循环") && Read(combat, "RotationEnabled") is false,
+                "changing startup mode does not override a live pause");
+            cfg.GetType().GetProperty("PvpStartEnabled")!.SetValue(cfg, false);
             var all = Page("PvpAllSkills");
             Check(Read(cfg, "PvpSealRockStableIcon") is true &&
                 Page("PvpSealRockStableIcon").Contains("稳定尘封秘岩单体键图标"),
