@@ -10,7 +10,7 @@ internal sealed class BossGoalFixture
     private const BindingFlags Static = BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic;
     private const ulong PlayerId = 0x10000100, TargetId = 0x40000001;
     private readonly Assembly boss;
-    private readonly object manager, config, player, target, hints, enemy, goal, rear, flank;
+    private readonly object manager, config, player, target, hints, enemy, goal, rear, flank, bindings;
     private readonly IList presets, goals, enemies;
     private readonly MethodInfo apply;
     private readonly string submitted;
@@ -36,7 +36,7 @@ internal sealed class BossGoalFixture
         Type Movement(string name) => rotations.GetType("BossMod.Autorotation.MiscAI." + name, true)!;
         normalMovement = Movement("NormalMovement");
         goToPositional = Movement("GoToPositional");
-        var bindings = K("BossRotationTargetAdapter+Bindings").GetMethod("Create", Static)!.Invoke(null, [boss]);
+        bindings = K("BossRotationTargetAdapter+Bindings").GetMethod("Create", Static)!.Invoke(null, [boss])!;
         var goalType = K("BossPositionalGoal");
         goal = Activator.CreateInstance(goalType, Instance, null, [bindings], null)!;
         apply = goalType.GetMethod("Apply", Instance)!;
@@ -155,8 +155,46 @@ internal sealed class BossGoalFixture
         foreach (var verify in unchanged) verify();
     }
 
+    private void CheckPartySupport(Action<bool, string> check)
+    {
+        var adapter = bindings.GetType().DeclaringType!;
+        var automatic = adapter.GetMethod("AutomaticTarget", Static)!;
+        object? Select(bool supporting, object? forced = null) =>
+            automatic.Invoke(null, [bindings, manager, forced, supporting]);
+        const ulong partyId = PlayerId + 1;
+        var ally = Blank("Actor");
+        Set(ally, "InstanceID", partyId);
+        Set(ally, "IsAlly", true);
+        Set(ally, "IsTargetable", true);
+        Set(player, "TargetID", partyId);
+        check(Select(false) == null, "a selected ally does not enable attacks by default");
+        check(ReferenceEquals(Select(true), target) && Equals(Get(player, "TargetID"), partyId),
+            "the support rotation uses a priority enemy without changing the party selection");
+        check(ReferenceEquals(Select(true, ally), target), "a friendly hint can yield to the temporary enemy");
+        check(Select(true, target) == null, "preserve an existing BossMod enemy hint");
+        Set(player, "InCombat", false);
+        check(Select(true) == null, "selecting a party member does not initiate combat");
+        Set(player, "InCombat", true);
+        Set(target, "IsDead", true);
+        check(Select(true) == null, "dead enemy rejected during party support");
+        Set(target, "IsDead", false);
+        Set(enemy, "_priority", -1);
+        check(Select(true) == null, "excluded enemies cannot replace a selected ally");
+        Set(enemy, "_priority", 0);
+        Set(player, "TargetID", 0UL);
+        check(ReferenceEquals(Select(false), target), "empty selection still allows automatic targeting");
+        Set(player, "TargetID", TargetId);
+
+        var priority = adapter.GetMethod("SupportPriority", Static)!.CreateDelegate<Func<float, float, float>>();
+        check(priority(2050, 0) == 4000, "ready party support precedes ordinary attacks");
+        check(priority(2050, .01f) == 2050, "delayed party support does not displace a ready attack");
+        foreach (var original in new float[] { -1, 4000, 4001, 4999, 5000, 9000 })
+            check(priority(original, 0) == original, $"preserve disabled, high and manual priority {original}");
+    }
+
     internal void Run(Action<bool, string> check)
     {
+        CheckPartySupport(check);
         ulong Candidate() => (ulong)goal.GetType().GetMethod("SoloCandidate", Instance)!.Invoke(goal, [manager])!;
         string SoloStatus() => (string)goal.GetType().GetProperty("SoloStatus", Instance)!.GetValue(goal)!;
         void Attempt(string label, bool expect, object? side = null, bool duty = false, float cushion = .5f, bool solo = false) =>

@@ -98,7 +98,11 @@ internal sealed unsafe partial class CliffGuardModule : IDisposable
                 Status = "移动接口不可用，暂停保护。关闭后重新开启可重试。";
                 return;
             }
-            if (!client.IsLoggedIn || client.IsPvP || CliffArena.For(client.TerritoryType) == null)
+            var zone = client.TerritoryType;
+            var pve = client.IsLoggedIn && !client.IsPvP;
+            var probe = pve && Preferences.Current.CliffGuardProbe && condition[ConditionFlag.BoundByDuty] &&
+                IsProbeDuty(zone);
+            if (!pve || !probe && CliffArena.For(zone) == null)
             {
                 Release();
                 Status = "当前区域未适配，移动和技能均不拦截。";
@@ -110,9 +114,10 @@ internal sealed unsafe partial class CliffGuardModule : IDisposable
                 }
                 return;
             }
-            if (territory != client.TerritoryType)
+            if (territory != zone || probeRequested != probe)
             {
-                territory = client.TerritoryType;
+                territory = zone;
+                probeRequested = probe;
                 reportedUnsupported = 0;
                 ResetFloor();
                 lastBlock = lastDash = nextDashLog = nextWalkLog = 0;
@@ -120,6 +125,8 @@ internal sealed unsafe partial class CliffGuardModule : IDisposable
                 reportWalk = reportDash = false;
                 lastDashId = 0;
                 blocked = 0;
+                log.Information("[悬崖保护] 区域 {Territory} 固定边界 {Bounds}，地面探测 {Probe}。",
+                    territory, CliffArena.For(zone).HasValue, probe);
             }
             // Report from the framework update, never while deciding the result of a native action.
             var now = Environment.TickCount64;
@@ -157,11 +164,11 @@ internal sealed unsafe partial class CliffGuardModule : IDisposable
                 objects.LocalPlayer is not { IsDead: false, Address: not 0 } player)
             {
                 ResetFloor();
-                Status = !activePhase ? "已识别副本外沿，等待进入战斗。可勾选「非战斗时也生效」。" :
-                    "已识别副本外沿，等待角色恢复可操作状态。";
+                Status = !activePhase ? "已识别副本，等待进入战斗。可勾选「非战斗时也生效」。" :
+                    "已识别副本，等待角色恢复可操作状态。";
                 return;
             }
-            if (!UpdateFloor(player.Position, now)) return;
+            if (!PrepareGround(player.Position, now) || !UpdateFloor(player.Position, now)) return;
             foreach (var status in player.StatusList)
                 if (status.StatusId is 1422 or 2936 or 3694 or 3909)
                 {
@@ -184,6 +191,7 @@ internal sealed unsafe partial class CliffGuardModule : IDisposable
     private void ResetFloor()
     {
         nextFloorCheck = 0;
+        sample = null;
         observedTiles = -1;
         ozmaSlot = -1;
         holes = 0;
@@ -194,6 +202,11 @@ internal sealed unsafe partial class CliffGuardModule : IDisposable
 
     private bool UpdateFloor(Vector3 position, long now)
     {
+        if (probeRequested && !CliffArena.For(territory).HasValue)
+        {
+            arena = default;
+            return sample != null;
+        }
         if (territory == OzmaFloor.Territory)
         {
             if (!OzmaFloor.OnDeck(position) || !FindOzma(now))
@@ -212,7 +225,7 @@ internal sealed unsafe partial class CliffGuardModule : IDisposable
             arena = OzmaFloor.Arena;
             return true;
         }
-        var lowerGrid = territory == 730 && ShinryuFloor.IsLower(position.Y);
+        var lowerGrid = ShinryuFloor.HasGrid(territory) && ShinryuFloor.IsLower(position.Y);
         if (lowerGrid && now >= nextFloorCheck)
         {
             nextFloorCheck = now + 50;
@@ -242,7 +255,7 @@ internal sealed unsafe partial class CliffGuardModule : IDisposable
             Status = "换台或离开已确认的台面，暂停拦截。";
             return false;
         }
-        if (territory is 679 or 730)
+        if (ShinryuFloor.IsShinryu(territory))
         {
             lowerDeck = ShinryuFloor.IsLower(position.Y);
             var name = lowerDeck ? "下层" : current.Z == -80 ? "上层小台" : "上层大台";
@@ -286,7 +299,7 @@ internal sealed unsafe partial class CliffGuardModule : IDisposable
     private bool OnCurrentFloor(Vector3 p) => territory switch
     {
         OzmaFloor.Territory => OzmaFloor.OnDeck(p) && LiveOzma,
-        679 or 730 => ShinryuFloor.Resolve(territory, p, holes) == arena && ShinryuFloor.IsLower(p.Y) == lowerDeck,
+        _ when ShinryuFloor.IsShinryu(territory) => ShinryuFloor.Resolve(territory, p, holes) == arena && ShinryuFloor.IsLower(p.Y) == lowerDeck,
         _ => true,
     };
 
@@ -307,7 +320,7 @@ internal sealed unsafe partial class CliffGuardModule : IDisposable
             var dx = p.X - arena.X;
             var dz = p.Z - arena.Z;
             var interior = arena.Size - 1;
-            var interiorPoint = !arena.IsOzma && arena.BrokenTiles == 0 && (arena.Circle ? dx * dx + dz * dz < interior * interior :
+            var interiorPoint = sample == null && !arena.IsOzma && arena.BrokenTiles == 0 && (arena.Circle ? dx * dx + dz * dz < interior * interior :
                 MathF.Abs(dx) < interior && MathF.Abs(dz) < arena.SizeZ - 1);
             if (interiorPoint && !config.CliffGuardDash) return;
             var heading = player.Rotation;
@@ -328,7 +341,7 @@ internal sealed unsafe partial class CliffGuardModule : IDisposable
             if (interiorPoint) return;
             var manual = CombatApproach.ManualMovement(includeInterrupts: false) || InputManager.IsAutoRunning();
             if (!CliffGuardPolicy.ShouldCheck(config.CliffGuard, config.CliffGuardManual, manual, additive != 0) ||
-                !CliffGuardPolicy.WouldLeave(arena, new(p.X, p.Z), step, (float)framework.UpdateDelta.TotalSeconds)) return;
+                !CliffGuardPolicy.WouldLeave(arena, new(p.X, p.Z), step, (float)framework.UpdateDelta.TotalSeconds, p.Y, sample)) return;
             *left = *forward = 0;
             var now = Environment.TickCount64;
             if (blocked == 0 || now - lastBlock > 350) blocked++;
@@ -358,11 +371,13 @@ internal sealed unsafe partial class CliffGuardModule : IDisposable
             if (!OnCurrentFloor(position)) return false;
             var origin = new Vector2(position.X, position.Z);
             Vector2? target = null;
+            var landingProbe = sample;
             if (CliffDash.UsesTarget(action) && targetId is not (0 or 0xE0000000) && targetId != player.GameObjectId &&
                 objects.SearchById(targetId) is { IsTargetable: true, IsDead: false } actor)
             {
                 var t = actor.Position;
-                if (territory is 679 or 730 && CliffDash.IsTargetDash(action) &&
+                if (CliffDash.IsTargetDash(action) && MathF.Abs(position.Y - t.Y) > 1) landingProbe = null;
+                if (ShinryuFloor.IsShinryu(territory) && CliffDash.IsTargetDash(action) &&
                     !ShinryuFloor.SameDeck(position.Y, t.Y)) return false;
                 var center = new Vector2(t.X, t.Z);
                 target = CliffDash.IsTargetDash(action)
@@ -372,12 +387,14 @@ internal sealed unsafe partial class CliffGuardModule : IDisposable
             Vector2? point = null;
             if (ground != null && CliffDash.UsesGround(action))
             {
-                if (territory is 679 or 730 && !ShinryuFloor.SameDeck(position.Y, ground->Y)) return false;
+                if (ShinryuFloor.IsShinryu(territory) && !ShinryuFloor.SameDeck(position.Y, ground->Y)) return false;
+                if (MathF.Abs(position.Y - ground->Y) > 1) landingProbe = null;
                 point = new(ground->X, ground->Z);
             }
             var mode = Preferences.Current.DirectionFor(action);
             if (!CliffGuardPolicy.WouldDashOut(arena, action, origin, player.Rotation, target, point,
-                now - directionAt <= 80 ? direction : null, mode, UsesCamera(mode) ? CameraAzimuth() : null))
+                now - directionAt <= 80 ? direction : null, mode, UsesCamera(mode) ? CameraAzimuth() : null,
+                position.Y, landingProbe))
                 return false;
             lastDashId = action;
             lastDash = now;
@@ -407,6 +424,7 @@ internal sealed unsafe partial class CliffGuardModule : IDisposable
         ReleaseStatus();
         if (territory != 0) ResetFloor();
         territory = 0;
+        probeRequested = false;
         direction = null;
         lastDashId = 0;
         hook?.Dispose();

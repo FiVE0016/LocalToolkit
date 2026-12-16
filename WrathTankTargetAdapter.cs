@@ -75,12 +75,14 @@ internal sealed partial class WrathTankTargetAdapter : IDisposable
         framework.Update += Update;
     }
 
+    internal PartySupport? PartySupport { get; init; }
     internal bool Enabled => preferences.Current.WrathTankMovementTargeting;
     internal bool ManualSingleTargetOnly => preferences.Current.ManualTargetSingleTargetOnly;
     internal bool InvincibleEnabled => preferences.Current.SkipInvincibleTargets;
     internal bool ApproachEnabled => preferences.Current.ApproachBlockedTarget;
     internal bool CombatAssistanceEnabled => InvincibleEnabled || ApproachEnabled;
     private bool NeedsSelection => Enabled || ManualSingleTargetOnly || CombatAssistanceEnabled ||
+        (preferences.Current.ManualTargetPriority && preferences.Current.PartySupportPriority) ||
         TwoEnemyMode != TwoEnemySingleTargetMode.Off || preferences.Current.AutoAoePosition;
     private bool AnyEnabled => NeedsSelection || ReserveTankInvulnerability;
     internal string Status => status;

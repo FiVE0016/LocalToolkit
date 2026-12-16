@@ -11,6 +11,8 @@ internal struct ShinryuFloor
     private ushort broken;
     private ushort ambiguous;
 
+    internal static bool HasGrid(uint territory) => territory is 730 or 1372;
+    internal static bool IsShinryu(uint territory) => territory == 679 || HasGrid(territory);
     internal static bool IsLower(float y) => MathF.Abs(y + 380) <= 2;
     internal static bool IsUpper(float y) => MathF.Abs(y - 620) <= 2;
     internal static bool SameDeck(float y, float destinationY) =>
@@ -18,16 +20,16 @@ internal struct ShinryuFloor
 
     internal static CliffArena? Resolve(uint territory, Vector3 position, ushort holes)
     {
-        if (territory is not (679 or 730)) return CliffArena.For(territory);
+        if (!IsShinryu(territory)) return CliffArena.For(territory);
         if (IsLower(position.Y))
-            return territory == 730 ? new CliffArena(0, 0, 30, false) { BrokenTiles = holes } : CliffArena.For(679);
+            return HasGrid(territory) ? new CliffArena(0, 0, 30, false) { BrokenTiles = holes } : CliffArena.For(679);
         if (!IsUpper(position.Y)) return null; // transition, tail and back
-        if (territory == 730 && MathF.Abs(position.Z + 80) <= 20)
+        if (HasGrid(territory) && MathF.Abs(position.Z + 80) <= 20)
             return new CliffArena(0, -80, 20, false);
         return MathF.Abs(position.Z) <= 30 ? new CliffArena(0, 0, 30, false) : null;
     }
 
-    // Territory 730, lower deck, row-major from NW. The centre is the last layout
+    // Territories 730 and 1372, lower deck, row-major from NW. The centre is the last layout
     // object, not the fifth. 7068760 shares the same BaseId and also sits inside
     // the centre tile, but it is a separate effect, not a second floor.
     internal static int TileIndex(uint layoutId) => layoutId switch

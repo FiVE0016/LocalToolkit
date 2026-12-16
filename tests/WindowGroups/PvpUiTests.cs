@@ -30,6 +30,7 @@ internal static unsafe partial class Program
             Set("currentStats", "");
             Set("previousStats", "");
             Set("state", "离线循环状态");
+            Set("wrathMode", Activator.CreateInstance(kit.GetType("LocalToolkit.PvpWrathMode", true)!, true));
             var report = type.GetMethod("DrawMatchReport", B)!.CreateDelegate<Action>(combat);
             var line = type.GetNestedType("MatchLine", BindingFlags.NonPublic)!;
             var view = type.GetNestedType("MatchView", BindingFlags.NonPublic)!;
@@ -110,6 +111,9 @@ internal static unsafe partial class Program
             Check(Page("PvpStats").Contains("当前槽值") && Page("PvpFocusFire").Contains("跟随队友集火") &&
                 Page("PvpAutoGuard").Contains("自动自愈"), "PvP search opens stats, targeting and survival pages");
             var all = Page("PvpAllSkills");
+            Check(Read(cfg, "PvpSealRockStableIcon") is true &&
+                Page("PvpSealRockStableIcon").Contains("稳定尘封秘岩单体键图标"),
+                "Seal Rock icon filter is searchable and independent of the job preview");
             Check(Read(cfg, "PvpAllSkills") is true && all.Contains("全职业自动技能") && all.Contains("卫护队友") &&
                 all.Contains("自动循环优先") && !all.Contains("请在 WrathCombo"),
                 "all-job search opens the default mode with target support and input priority explained");

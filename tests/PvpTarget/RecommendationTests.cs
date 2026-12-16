@@ -73,6 +73,24 @@ internal static class RecommendationTests
         check(thrown && temporary == null, "exception restores empty target");
         fail = false;
         check(recommendation.For(b) == result && temporary == null, "recovery after exception");
+        recommendation.IsPve = id => id is 2866 or 16498;
+        calls = natives;
+        foreach (var id in new uint[] { 2866, 16498 })
+        {
+            result = id;
+            check(recommendation.For(a, out var wrong) == 0 && wrong == PvpRecommendationIssue.PvePreset &&
+                natives == calls && temporary == null, "PvE recommendation blocked before native transformation");
+        }
+        recommendation.IsPve = id => id == 41468; // simulate a mismatched result after a valid input
+        result = 29402;
+        check(recommendation.For(a, out var after) == 0 && after == PvpRecommendationIssue.PveAdjustment &&
+            temporary == null, "second mode check rejects a bad native result");
+        recommendation.IsPve = id => id is 2866 or 16498;
+        result = 1_000_004;
+        check(recommendation.For(a, out var pause) == 0 && pause == PvpRecommendationIssue.Paused &&
+            temporary == null, "pause must not be a recoverable mode mismatch");
+        result = 29405;
+        check(recommendation.For(b) == result && temporary == null, "PvP drill remains distinct from PvE drill");
         replace = true;
         check(recommendation.For(a, out var changed) == 0 && changed == PvpRecommendationIssue.TargetChanged,
             "stale candidate must not supply a recommendation");

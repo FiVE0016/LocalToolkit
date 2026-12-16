@@ -34,6 +34,7 @@ internal sealed class TargetPriorityModule : IDisposable
     private readonly Func<bool>? combatAssistanceEnabled;
     private readonly ManualTargetState state = new();
     private readonly TargetPriorityAdapters adapters;
+    private readonly PartySupport partySupport;
     private readonly BossTargetPriorityAdapter bossTarget;
     private readonly BossRotationTargetAdapter bossRotation;
     private readonly WrathActionTargetAdapter wrathAction;
@@ -60,7 +61,7 @@ internal sealed class TargetPriorityModule : IDisposable
     internal TargetPriorityModule(DailyStartup daily, IDalamudPluginInterface pi, ToolboxPreferences preferences, IGameInteropProvider interop,
         ICommandManager commands, IFramework framework, IClientState client, ICondition condition,
         IObjectTable objects, ITargetManager targets, IDataManager data, IChatGui chat, IPluginLog log, IAddonLifecycle lifecycle, ISigScanner scanner,
-        Func<bool> automationPaused, Func<bool> castCoordinationEnabled, Func<uint, bool> delayBossAction,
+        PartySupport partySupport, Func<bool> automationPaused, Func<bool> castCoordinationEnabled, Func<uint, bool> delayBossAction,
         Func<WrathIpcAvailability> wrathIpcAvailability,
         Func<bool>? combatAssistanceEnabled = null, Func<ulong, IEnumerable<ulong>, bool>? pauseForInvincibility = null,
         Func<uint, ulong, IEnumerable<ulong>, ulong>? routeAutomaticAttack = null,
@@ -77,6 +78,7 @@ internal sealed class TargetPriorityModule : IDisposable
         this.targets = targets;
         this.chat = chat;
         this.log = log;
+        this.partySupport = partySupport;
         this.automationPaused = automationPaused;
         this.castCoordinationEnabled = castCoordinationEnabled;
         this.combatAssistanceEnabled = combatAssistanceEnabled;
@@ -86,6 +88,8 @@ internal sealed class TargetPriorityModule : IDisposable
         bossRotation = new BossRotationTargetAdapter(pi, log, Capturing, EffectiveActionTarget, RouteBossAction, delayBossAction,
             combatAssistanceEnabled, pauseForInvincibility, routeAutomaticAttack,
             reserveTankInvulnerability: () => gameReady && framework.IsInFrameworkUpdateThread && ReserveTankInvulnerability);
+        bossRotation.PartySupport = partySupport;
+        log.Information("[队友支援] 手动目标优先 {Manual}，队友支援 {Support}。", enabled, PartySupportPriority);
         wrathAction = new WrathActionTargetAdapter(pi, log, allowFinalWrathAttack);
         dutyActions = new AutoDutyTargetPriorityAdapter(pi, log, client, objects, Capturing, TryUseRequiredRouteAction);
         actionGuardReady = pi.GetIpcSubscriber<bool>("MovementCastCoordinator.ManualTargetGuard.RoutingReady");
@@ -131,6 +135,7 @@ internal sealed class TargetPriorityModule : IDisposable
     }
 
     internal bool Enabled => enabled;
+    internal bool PartySupportPriority => preferences.Current.PartySupportPriority;
     internal bool UnlockOnTargetDeath => preferences.Current.UnlockOnTargetDeath;
     internal bool ReserveTankInvulnerability => preferences.Current.ReserveTankInvulnerability;
     internal bool TankInvulnerabilityBossReady => bossRotation.TankInvulnerabilityReady;
@@ -140,6 +145,14 @@ internal sealed class TargetPriorityModule : IDisposable
     internal string Status => status;
     internal bool HasBorrowedTarget() => state.Borrowed is { } borrowed && IsBorrowerActive(borrowed.Owner);
     internal ulong ManualCombatLock() => enabled && !disposed && !HasBorrowedTarget() ? state.Locked : 0;
+
+    internal ulong SupportLock() => Capturing() && state.Borrowed == null ? state.Locked : 0;
+
+    internal ulong AttackLock()
+    {
+        var id = ManualCombatLock();
+        return partySupport.Active(id) ? 0 : id;
+    }
 
     internal bool HasManualAttackTarget()
     {
@@ -151,7 +164,7 @@ internal sealed class TargetPriorityModule : IDisposable
             (enemy.StatusFlags & StatusFlags.Hostile) != 0;
     }
 
-    internal bool HasProtectedTarget() => enabled && (state.Visible != 0 || (targets.Target != null &&
+    internal bool HasProtectedTarget() => enabled && ((state.Visible != 0 && !partySupport.Active(state.Visible)) || (targets.Target != null &&
         (IsBorrowerActive(TargetBorrower.Lifestream) || IsBorrowerActive(TargetBorrower.Questionable))));
 
     internal void SetEnabled(bool value) => OnFramework(() =>
@@ -168,6 +181,12 @@ internal sealed class TargetPriorityModule : IDisposable
         nextCheck = 0;
         nextRestore = 0;
         status = value ? "正在检查自动施放保护。" : "手动目标优先已关闭。";
+    });
+
+    internal void SetPartySupportPriority(bool value) => OnFramework(() =>
+    {
+        preferences.Update(config => config.PartySupportPriority = value);
+        nextCheck = 0;
     });
 
     internal void SetUnlockOnTargetDeath(bool value) =>
@@ -369,11 +388,15 @@ internal sealed class TargetPriorityModule : IDisposable
             bossTarget.SetSuppression(true);
             var wrathActionProblem = RefreshWrathAction(guardReady);
             var dutyProblem = dutyActions.Hold();
-            var wrathProblem = guardReady ? adapters.Apply(EffectiveActionTarget()) : null;
+            var actionTargetId = EffectiveActionTarget();
+            var supporting = partySupport.Active(actionTargetId);
+            var focusHeal = supporting && partySupport.CanFocusHeal(actionTargetId);
+            var wrathProblem = guardReady ? adapters.Apply(supporting && !focusHeal ? 0 : actionTargetId, focusHeal) : null;
             if (!guardReady) adapters.Release();
             var label = selected?.Name.ToString();
             var stateText = state.Borrowed is { } temporary ? $"{BorrowerName(temporary.Owner)} 正在使用任务或传送目标。"
                 : id == 0 ? "空目标自动循环。手动选择即可接管。"
+                : supporting ? $"队友支援 · {label}。攻击自动选敌。"
                 : Available(selected) ? $"锁定中 · {label}。"
                 : $"等待锁定目标可用{(string.IsNullOrEmpty(label) ? "" : $" · {label}")}。";
             status = string.Concat(stateText, !RoutingReady ? "施放保护连接暂不可用。" : null,
@@ -421,6 +444,9 @@ internal sealed class TargetPriorityModule : IDisposable
         if (lockedId == 0 || row is not { } action || !(action.CanTargetHostile || action.CanTargetParty ||
             action.CanTargetAlliance || action.CanTargetAlly || action.CanTargetOwnPet || action.CanTargetPartyPet))
             return requested;
+
+        if (partySupport.Active(lockedId))
+            return partySupport.Route(action, requested, lockedId);
 
         if (objects.SearchById(lockedId) is not { IsTargetable: true } target || target.Address == 0 ||
             (action.CanTargetHostile && target.IsDead) || !ActionManager.CanUseActionOnTarget(actionId, (GameObject*)target.Address))

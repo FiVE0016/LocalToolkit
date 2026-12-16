@@ -220,7 +220,7 @@ internal sealed partial class WindowManagerModule
             ImGui.Separator();
             if (ImGui.Button("还原全部组合")) manager!.RestoreAll();
             ToolboxHelp.Inline(WindowHelpTopics.ReleaseGroups);
-            ImGui.TextWrapped("要移出单个窗口，请在「组合中的窗口」点「移出组合」。关闭组合右上角的 × 会解除整个组合。");
+            ImGui.TextWrapped("要移出单个窗口，请在「组合中的窗口」点「移出组合」。点击组合的关闭按钮会解除整个组合。");
         }
     }
 
@@ -411,8 +411,18 @@ internal sealed partial class WindowManagerModule
                 ImGui.EndCombo();
             }
             ToolboxHelp.Inline(WindowHelpTopics.ExpandCorner);
-            ImGui.TextWrapped("点组合顶部的「隐藏」收起整个组合。点角落图标即可回到原来的显示模式。");
         }
+        var hoverOnly = config.CornerButtonHoverOnly;
+        ImGui.BeginDisabled(!hideToCorner);
+        if (ToolboxUi.Toggle("仅在鼠标悬停时显示三角形", ref hoverOnly))
+        {
+            config.CornerButtonHoverOnly = hoverOnly;
+            changed = true;
+        }
+        ImGui.EndDisabled();
+        ToolboxHelp.Inline(WindowHelpTopics.CornerButtonHoverOnly);
+        if (hideToCorner)
+            ImGui.TextWrapped("点击角落的黑色半透明三角形即可收起或展开，在原处再点一次就能切回。关闭组合请用工具栏上的关闭按钮。");
         var snap = config.SnapOnRelease;
         if (ToolboxUi.Toggle("组合拖动结束后贴近屏幕边缘", ref snap)) { config.SnapOnRelease = snap; changed = true; }
         ToolboxHelp.Inline(WindowHelpTopics.SnapEdges);

@@ -14,6 +14,46 @@ internal sealed unsafe partial class PvpCombatModule
     private bool waitingForTurn, blockedMoving;
     private string blockedReason = "";
 
+    private bool IsPveAction(uint id) => id is > 0 and < SingleTarget &&
+        data.GetExcelSheet<Skill>().GetRowOrDefault(id) is { IsPvP: false };
+
+    // Validate an actual job button twice, when planning and before casting.
+    // Never trust a numeric icon, a virtual command, or an unvalidated native
+    // replacement. Wrath's original delegate retains native transformations.
+    private uint AdjustJobAction(ActionManager* manager, uint job, uint button)
+    {
+        var result = manager->GetAdjustedActionId(button);
+        if (!IsPveAction(result)) return result;
+        ++diagnostics.PveAdjustments;
+        var sheet = data.GetExcelSheet<Skill>();
+        if (sheet.GetRowOrDefault(button) is not { IsPvP: true, IsRoleAction: false } source ||
+            source.ClassJob.RowId != job) return 0;
+        var native = wrathMode.Native(pi, button);
+        if (native is 0 or >= SingleTarget || sheet.GetRowOrDefault(native) is not { IsPvP: true, IsRoleAction: false } row ||
+            row.ClassJob.RowId != job) return 0;
+        ++diagnostics.PveRecovered;
+        return native;
+    }
+
+    private bool RecoverPvpAttack(ActionManager* manager, IPlayerCharacter player, ulong preferred, bool automatic,
+        ulong enemyId, out Plan plan)
+    {
+        plan = default;
+        var job = player.ClassJob.RowId;
+        var step = job == PvpWarriorPolicy.Job ? WarriorAttack(manager, player) :
+            PvpFullRotation.Step(job, manager->Combo.Action, manager->Combo.Timer);
+        if (step == 0) step = BasicAttack(job);
+        if (step == 0) return false;
+        var id = AdjustJobAction(manager, job, step);
+        if (data.GetExcelSheet<Skill>().GetRowOrDefault(id) is not { IsPvP: true, IsRoleAction: false,
+                AffectsPosition: false, ActionCategory.RowId: 2 or 3 } row || !IsHostile(row, job, automatic) ||
+            Choose(player, row, preferred, automatic, only: enemyId) == null ||
+            manager->GetActionStatus(ActionType.Action, id, enemyId) != 0) return false;
+        ++diagnostics.PveRecovered;
+        plan = new(id, enemyId, enemyId);
+        return true;
+    }
+
     private bool TryFace(ActionManager* manager, IBattleChara enemy, Skill skill, bool automatic)
     {
         var now = Environment.TickCount64;
@@ -91,7 +131,7 @@ internal sealed unsafe partial class PvpCombatModule
     {
         if (warriorTiming.HoldGcd(Environment.TickCount64, plan.Action))
             return Blocked(plan.Action, 0, "战士战技回执延迟，等待公共冷却");
-        if (manager->GetAdjustedActionId(plan.Action) != plan.Action)
+        if (AdjustJobAction(manager, CurrentJob, plan.Action) != plan.Action)
             return Blocked(plan.Action, 0, "技能已变换");
         // Automatic plans and their fallback share this gate. A moving
         // Slipstream can still fall back to instant Fountain of Fire.

@@ -39,7 +39,7 @@ internal sealed unsafe class CastCoordinator : IDisposable
         IClientState client, ICondition condition, IObjectTable objects, ICommandManager commands,
         IChatGui chat, IPluginLog log, ITargetManager targets, IDataManager data,
         Func<bool> enabled, Action<bool> setEnabled, CliffGuardModule? cliffGuard = null,
-        PvpCombatModule? pvp = null)
+        PvpCombatModule? pvp = null, PartySupport? partySupport = null)
     {
         this.framework = framework;
         this.client = client;
@@ -53,7 +53,7 @@ internal sealed unsafe class CastCoordinator : IDisposable
         this.cliffGuard = cliffGuard;
         this.pvp = pvp;
         boss = new(pi);
-        targetGuard = new(pi, client, framework, targets, objects, data, log);
+        targetGuard = new(pi, client, framework, targets, objects, data, log, partySupport);
         use = interop.HookFromAddress<ActionManager.Delegates.UseAction>(
             ActionManager.Addresses.UseAction.Value, UseAction);
         var ownsCommand = false;

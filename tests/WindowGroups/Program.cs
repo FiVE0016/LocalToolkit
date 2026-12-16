@@ -22,17 +22,35 @@ internal static unsafe partial class Program
     static IList Groups => (IList)Read(config, "Groups")!;
     static IList Members(object group) => (IList)Read(group, "Members")!;
     static uint Id(string name) => ImGuiP.FindWindowByName(name).ID;
+    static void TestAutoSprint()
+    {
+        var canSprint = kit.GetType("LocalToolkit.PlayerUtilityModule", true)!
+            .GetMethod("CanAutoSprint", BindingFlags.Static | BindingFlags.NonPublic)!
+            .CreateDelegate<Func<bool, bool, bool, bool, bool>>();
+        Check(!canSprint(false, false, false, false), "PvE sprint stays ready while idle");
+        Check(!canSprint(true, true, false, false), "PvE sprint is reserved in combat even while moving");
+        Check(!canSprint(true, false, true, false), "PvE sprint stays ready while standing in combat");
+        Check(canSprint(false, true, true, false), "out-of-combat movement allows sprint with weapon sheathed");
+        Check(!canSprint(false, true, true, true), "sheathed-only sprint respects drawn weapon");
+        Check(canSprint(false, true, false, true), "drawn weapon allowed when sheathed-only is disabled");
+    }
+
     static void TestCombatOptionDefaults()
     {
         var type = kit.GetType("LocalToolkit.Configuration", true)!;
         var optional = new[] { "MeleePositionals", "MeleePositionalIncludeCleared", "JobGaugesBehindUi", "QuickPanelOnTop",
-            "AutoAoePosition", "CliffGuard", "CliffGuardOutOfCombat", "CliffGuardManual", "CliffGuardDash" };
+            "AutoBestGearset", "AutoAoePosition", "CliffGuard", "CliffGuardOutOfCombat", "CliffGuardManual", "CliffGuardDash" };
         var fresh = Activator.CreateInstance(type)!;
         Check(Read(fresh, "Version") is 18, "fresh configuration remains v18 with PvP action settings");
         var old = JsonConvert.DeserializeObject("""{"Version":17,"ManualTargetPriority":true}""", type)!;
         var upgraded = JsonConvert.DeserializeObject("""{"Version":18,"MeleePositionals":true,"CliffGuard":true,"CliffGuardManual":true,"CliffGuardDash":true}""", type)!;
         Check(new[] { fresh, old, upgraded }.All(c => Read(c, "CliffDashDirections") is IDictionary { Count: 0 }),
             "new and existing configurations start without dash direction overrides");
+        var gearConfig = type.GetMethod("Copy", B)!.Invoke(upgraded, null)!;
+        Write(gearConfig, "AutoBestGearset", true);
+        var savedGearConfig = JsonConvert.DeserializeObject(JsonConvert.SerializeObject(gearConfig), type)!;
+        Check(Read(savedGearConfig, "AutoBestGearset") is true && Read(upgraded, "AutoBestGearset") is false &&
+            Read(savedGearConfig, "CliffGuard") is true, "gear update opt-in persists and preserves other switches");
         TestDashDirectionSettings(type);
         TestPvpTargetingSettings(type, fresh, old, upgraded);
         Check(new[] { fresh, old, upgraded }.All(c => Read(c, "WrathPvpMonkFix") is false),
@@ -84,6 +102,8 @@ internal static unsafe partial class Program
                 Read(priorUi, "JobGaugesBehindUi") is true && Read(priorUi, "QuickPanelOnTop") is false,
                 $"gauges behind={gaugesBehind} and quick panel on top={panelOnTop} persist independently");
         }
+        Check(Read(upgraded, "CliffGuardProbe") is true, "ground check works with legacy cliff settings");
+        foreach (var probe in new[] { false, true })
         foreach (var manual in new[] { false, true })
         foreach (var dash in new[] { false, true })
         foreach (var outside in new[] { false, true })
@@ -93,8 +113,9 @@ internal static unsafe partial class Program
             Write(copy, "CliffGuardOutOfCombat", outside);
             Write(copy, "CliffGuardManual", manual);
             Write(copy, "CliffGuardDash", dash);
+            Write(copy, "CliffGuardProbe", probe);
             var loaded = JsonConvert.DeserializeObject(JsonConvert.SerializeObject(copy), type)!;
-            Check(Read(loaded, "CliffGuard") is true && Equals(Read(loaded, "CliffGuardManual"), manual) &&
+            Check(Equals(Read(loaded, "CliffGuardProbe"), probe) && Read(loaded, "CliffGuard") is true && Equals(Read(loaded, "CliffGuardManual"), manual) &&
                 Equals(Read(loaded, "CliffGuardDash"), dash) && Read(loaded, "ManualTargetPriority") is true &&
                 Equals(Read(loaded, "CliffGuardOutOfCombat"), outside) && Read(old, "CliffGuard") is false,
                 $"manual={manual}, dash={dash}, outside={outside} settings persist independently");
@@ -143,6 +164,7 @@ internal static unsafe partial class Program
             ("PvpAllSkills", true, false),
             ("PvpMachinistAllAttacks", false, true),
             ("PvpMachinistStableIcon", true, false),
+            ("PvpSealRockStableIcon", true, false),
             ("PvpSummonerLimit", true, false),
             ("PvpSummonerComet", true, false),
             ("PvpPaladinLimit", true, false),
@@ -305,7 +327,7 @@ internal static unsafe partial class Program
         var area = Activator.CreateInstance(T("Core.ScreenRect"), [-2560f, -420f, 2560f, 1400f])!;
         foreach (var name in new[] { "TopLeft", "BottomLeft", "TopRight", "BottomRight" })
         {
-            var expected = new Vector2(name.EndsWith("Left") ? -2554 : -38, name.StartsWith("Bottom") ? 942 : -414);
+            var expected = new Vector2(name.EndsWith("Left") ? -2560 : -32, name.StartsWith("Bottom") ? 948 : -420);
             Check((Vector2)placement.Invoke(null, [area, Corner(name), 32f, 0])! == expected, "negative-coordinate work area " + name);
         }
         foreach (var mode in new[] { "Maximized", "Fullscreen" })
@@ -318,12 +340,31 @@ internal static unsafe partial class Program
                 Run("Minimize", g); Frame(10);
                 var icon = Expand(g);
                 var tag = mode + " / " + name;
-                Check(Active(icon) && !Active(host) && icon.Size.X == icon.Size.Y && icon.Size.X >= 28 && icon.Size.X <= 48 &&
+                Check(Active(icon) && !Active(host) && icon.Size.X == icon.Size.Y && icon.Size.X >= 28 && icon.Size.X <= 40 && (icon.Flags & ImGuiWindowFlags.NoBackground) != 0 &&
                      (icon.Flags & ImGuiWindowFlags.NoTitleBar) != 0, tag + " full-width host removed");
                 var pos = icon.Pos;
                 var v = ImGui.GetMainViewport();
-                var expected = v.WorkPos + new Vector2(name.EndsWith("Left") ? 6 : v.WorkSize.X - icon.Size.X - 6, name.StartsWith("Bottom") ? v.WorkSize.Y - icon.Size.Y - 6 : 6);
+                var expected = v.WorkPos + new Vector2(name.EndsWith("Left") ? 0 : v.WorkSize.X - icon.Size.X, name.StartsWith("Bottom") ? v.WorkSize.Y - icon.Size.Y : 0);
                 Check(Vector2.Distance(pos, expected) < 1.5f, tag + " button at " + pos);
+                var origin = pos + new Vector2(name.EndsWith("Left") ? 0 : icon.Size.X,
+                    name.StartsWith("Bottom") ? icon.Size.Y : 0);
+                var vertices = icon.DrawList.VtxBuffer;
+                bool atCorner = false, horizontal = false, vertical = false, triangleOnly = vertices.Size > 0;
+                bool black = true, translucent = false;
+                for (int index = 0; index < vertices.Size; ++index)
+                {
+                    var color = vertices[index].Col;
+                    black &= (color & 0x00FFFFFFu) == 0;
+                    translucent |= (color >> 24) is > 0 and < 255;
+                    var d = Vector2.Abs(vertices[index].Pos - origin);
+                    // Allow for the antialiasing fringe at the ends of the diagonal.
+                    triangleOnly &= d.X + d.Y <= icon.Size.X + 3;
+                    atCorner |= d.X < 1 && d.Y < 1;
+                    horizontal |= d.X >= icon.Size.X - 2 && d.Y < 1;
+                    vertical |= d.Y >= icon.Size.Y - 2 && d.X < 1;
+                }
+                Check(triangleOnly && atCorner && horizontal && vertical, tag + " drawn triangle reaches both screen edges");
+                Check(black && translucent, tag + " black triangle has a translucent fill");
                 Check(Equals(Read(g, "Bounds"), beforeHide) && Equals(Read(g, "WindowMode"), Mode(mode)) && Equals(Read(g, "RestoreBounds"), previous) &&
                     Equals(Read(g, "SelectedMemberId"), selection) && Snapshot(g) == state, tag + " saved geometry and member states");
                 ImGui.GetIO().AddMousePosEvent(900, 8); Frame(2);
@@ -332,9 +373,31 @@ internal static unsafe partial class Program
                 Run("SetHidden", true); Frame(3);
                 Check(!Active(icon) && !Active(host), tag + " global hide removes corner button");
                 Run("SetHidden", false); Frame(4);
-                Click(icon.Pos + icon.Size * 0.5f);
-                Check(!Active(icon) && Active(host) && !host.Collapsed && Equals(Read(g, "Bounds"), beforeHide) &&
-                    Equals(Read(g, "WindowMode"), Mode(mode)) && Snapshot(g) == state, tag + " click expands original layout");
+                var inner = new Vector2(name.EndsWith("Left") ? 0.25f : 0.75f, name.StartsWith("Bottom") ? 0.75f : 0.25f);
+                var transparent = icon.Pos + icon.Size * (Vector2.One - inner);
+                Click(transparent);
+                Check(Active(icon) && !Active(host), tag + " transparent half does not expand");
+                var transparentHover = ImGui.GetCurrentContext().HoveredWindow;
+                Check(transparentHover.Handle == null || transparentHover.ID != icon.ID, tag + " transparent half releases hover");
+                var point = icon.Pos + icon.Size * inner;
+                Write(config, "CornerButtonHoverOnly", true);
+                Frame(3);
+                Check(Active(icon) && icon.DrawList.VtxBuffer.Size == 0, tag + " hidden while outside the triangle");
+                ImGui.GetIO().AddMousePosEvent(point.X, point.Y); Frame(3);
+                Check(icon.DrawList.VtxBuffer.Size > 0, tag + " reveals the toggle on hover");
+                Click(point);
+                Check(Active(icon) && icon.Pos == pos && Active(host) && !host.Collapsed && !host.HasCloseButton &&
+                    Equals(Read(g, "Bounds"), beforeHide) && Equals(Read(g, "WindowMode"), Mode(mode)) &&
+                    Snapshot(g) == state, tag + " click restores original layout without a close hitbox");
+                Check(icon.DrawList.VtxBuffer.Size > 0, tag + " triangle stays visible under stationary mouse");
+                Click(point);
+                Check(Active(icon) && !Active(host) && Groups.Count == 1 && Prompt(0),
+                    tag + " click at the same point collapses instead of closing");
+                Click(point);
+                ImGui.GetIO().AddMousePosEvent(900, 400); Frame(3);
+                Check(Active(host) && icon.DrawList.VtxBuffer.Size == 0, tag + " hover only applies while expanded too");
+                Write(config, "CornerButtonHoverOnly", false); Frame(3);
+                Check(icon.DrawList.VtxBuffer.Size > 0, tag + " disabling hover only restores the triangle immediately");
             }
             Write(g, "PendingCollapse", true); Frame(4);
             Check(Active(Expand(g)), mode + " settings collapse");
@@ -346,6 +409,14 @@ internal static unsafe partial class Program
         Run("SetWindowMode", second, Mode("Maximized")); Frame(3);
         Run("Minimize", second); Run("Minimize", g); Frame(4);
         Check(Active(Expand(g)) && Active(Expand(second)) && Vector2.Distance(Expand(g).Pos, Expand(second).Pos) > Expand(g).Size.X, "two groups use separate buttons");
+        var firstPoint = Expand(g).Pos;
+        var secondPoint = Expand(second).Pos;
+        Click(firstPoint + Expand(g).Size * 0.75f);
+        Check(Active(host) && Expand(g).Pos == firstPoint && Expand(second).Pos == secondPoint &&
+            Read(second, "Collapsed") is true, "other corner toggle stays put when first group opens");
+        Click(firstPoint + Expand(g).Size * 0.75f);
+        Check(!Active(host) && Expand(g).Pos == firstPoint && Expand(second).Pos == secondPoint &&
+            Read(second, "Collapsed") is true, "same point collapses only the first group");
         Run("Release", second); Frame(4);
         Run("RevealWindow", "Member A"); Frame(4);
         Check(Active(host) && !host.Collapsed && Groups.Count == 1, "reveal works from corner");
@@ -379,10 +450,15 @@ internal static unsafe partial class Program
         Write(config, "ConfirmGroupClose", true);
         Write(config, "HideToCorner", true);
         Write(config, "ExpandCorner", Corner("TopRight"));
+        Write(config, "CornerButtonHoverOnly", true);
         Groups.Add(saved);
         var loaded = JsonConvert.DeserializeObject(JsonConvert.SerializeObject(config), T("Configuration"))!;
         var g = ((IList)Read(loaded, "Groups")!)[0]!;
         Groups[0] = g;
+        Check(Read(loaded, "CornerButtonHoverOnly") is true &&
+            Read(Activator.CreateInstance(T("Configuration"))!, "CornerButtonHoverOnly") is false,
+            "hover visibility is optional and survives saving");
+        Write(config, "CornerButtonHoverOnly", false);
         Check((bool)Read(loaded, "HideToCorner")! && (bool)Read(loaded, "ConfirmGroupClose")! &&
             Equals(Read(loaded, "ExpandCorner"), Corner("TopRight")), "both switches and corner survive saving");
         Run("SetStartupHold", true);
@@ -390,19 +466,33 @@ internal static unsafe partial class Program
         Frame(10);
         var icon = Expand(g);
         var name = (string)Read(g, "NativeName")!;
-        Check(Active(icon) && !Active(ImGuiP.FindWindowByName(name)) && icon.Pos.X + icon.Size.X == 3434 && icon.Pos.Y == 6, "3440x1440 starts collapsed without a full-width host");
+        Check(Active(icon) && !Active(ImGuiP.FindWindowByName(name)) && icon.Pos.X + icon.Size.X == 3440 && icon.Pos.Y == 0, "3440x1440 starts collapsed without a full-width host");
+        var rapid = icon.Pos + new Vector2(icon.Size.X - 10, 10);
+        io.AddMousePosEvent(rapid.X, rapid.Y); Frame(3);
+        io.AddMouseButtonEvent(0, true); Frame();
+        io.AddMouseButtonEvent(0, false); Frame();
+        io.AddMouseButtonEvent(0, true); Frame();
+        io.AddMouseButtonEvent(0, false); Frame(3);
+        Check(Active(icon) && !Active(ImGuiP.FindWindowByName(name)) && Groups.Count == 1 && Prompt(0),
+            "rapid consecutive clicks at former top-right close location collapse without a prompt");
         Write(config, "ExpandCorner", Corner("BottomLeft"));
         Frame(3);
-        Check(icon.Pos.X == 6 && icon.Pos.Y + icon.Size.Y == 1434, "corner change applies while hidden");
+        Check(icon.Pos.X == 0 && icon.Pos.Y + icon.Size.Y == 1440, "corner change applies while hidden");
         Run("Release", g); Frame(3);
         Check(Prompt(1), "hidden group can request close confirmation");
         Button(false);
         Check(Prompt(0) && Groups.Count == 1 && Active(icon) && !Active(ImGuiP.FindWindowByName(name)), "cancel keeps corner state");
-        Click(icon.Pos + icon.Size * 0.5f);
+        Click(icon.Pos + icon.Size * new Vector2(0.25f, 0.75f));
         var host = ImGuiP.FindWindowByName(name);
         Check(Active(host) && !host.Collapsed && host.Size.X == 3440 && Snapshot(g) == Snapshot(saved), "expand at launch preserves all sixteen closed member states");
-        Click(host.Pos + new Vector2(host.WindowPadding.X + 5, host.WindowPadding.Y + ImGui.GetFontSize() + ImGui.GetStyle().FramePadding.Y * 2 + 6));
-        Check(Active(icon) && !Active(host), "click toolbar hide button");
+        var style = ImGui.GetStyle();
+        var closeX = host.WindowPadding.X + ImGui.CalcTextSize("还原").X + ImGui.CalcTextSize("全屏").X +
+            style.FramePadding.X * 4 + style.ItemSpacing.X * 3.5f + 8;
+        Click(host.Pos + new Vector2(closeX, host.WindowPadding.Y + ImGui.GetFontSize() + style.FramePadding.Y * 2 + 6));
+        Check(Prompt(1) && Active(host) && Groups.Count == 1, "separate toolbar close still requests confirmation");
+        Button(false);
+        Click(icon.Pos + icon.Size * new Vector2(0.25f, 0.75f));
+        Check(Active(icon) && !Active(host) && Prompt(0), "click same triangle to hide after cancelling close");
         Write(config, "ConfirmGroupClose", false);
         Run("Release", g); Frame(3);
         Check(!Active(icon) && Groups.Count == 0, "remove collapsed group also removes button");
@@ -653,6 +743,12 @@ internal static unsafe partial class Program
             TestFrameStats();
             TestRestoreSchedule(dal);
             TestCombatOptionDefaults();
+            TestAutoSprint();
+            TestAutoPotion(dal);
+            TestAutoGearset();
+            TestPartySupport();
+            TestPartySupportLock(dal);
+            TestDeveloperModeNotice(dal);
             TestToolboxHelp();
             TestLayout();
             TestPvpUi();

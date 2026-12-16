@@ -29,7 +29,10 @@ internal sealed unsafe partial class PvpCombatModule : IDisposable
     private readonly IChatGui chat;
     private readonly IPluginLog log;
     private readonly Func<bool> ready;
-    private readonly PvpMachinistIcon icon = new();
+    private readonly PvpHotbarIcon icon = new();
+    private readonly IGameInteropProvider interop;
+    private readonly IGameGui gameGui;
+    private int lastIconChanges, lastIconSuppressed;
     private int summonerMountains, summonerWinds;
     private bool iconReady;
     private long nextIconProbe;
@@ -43,8 +46,10 @@ internal sealed unsafe partial class PvpCombatModule : IDisposable
     internal bool QuickOpen { get; set; }
     internal bool RotationEnabled { get; private set; }
     internal string Status => $"{state}  本次指定攻击对象 {redirected} 次，自动提交 {submitted} 次，其中补充技能 {supplements} 次。"
-        + (iconReady ? icon.Found ? $" 单体键图标变化 {icon.Changes} 次，过滤 {icon.Suppressed} 次。" :
-            " 正在等待机工士单体键显示技能。" : "")
+        + (wrathMode.Buttons == null ? "" :
+            $" Wrath 跨模式纠正 {wrathMode.Corrections} 次，异模式预设剩余 {wrathMode.LastForeign}。")
+        + (iconReady ? icon.Found ? $" 单体键{(icon.Rendering ? "显示" : "槽位")}过滤中，图标变化 {icon.Changes} 次，过滤 {icon.Suppressed} 次。" :
+            " 正在等待 Wrath 单体输出键显示技能。" : "")
         + $" 集火目标自动提交 {focusedCasts} 次，提前防御提交 {earlyGuards} 次。"
         + (paladinLimits > 0 ? $" 骑士自动提交列阵 {paladinLimits} 次。" : "")
         + (warriorLimits > 0 ? $" 战士自动提交原初的怒号 {warriorLimits} 次。" : "")
@@ -55,7 +60,8 @@ internal sealed unsafe partial class PvpCombatModule : IDisposable
 
     internal PvpCombatModule(ToolboxPreferences preferences, DailyStartup daily, IDalamudPluginInterface pi,
         IFramework framework, IClientState client, ICondition condition, IObjectTable objects, ITargetManager targets, IPartyList party,
-        IDataManager data, ICommandManager commands, IChatGui chat, IPluginLog log, IDutyState duties, Func<bool> ready)
+        IDataManager data, ICommandManager commands, IChatGui chat, IPluginLog log, IDutyState duties,
+        IGameInteropProvider interop, IGameGui gameGui, Func<bool> ready)
     {
         Preferences = preferences;
         this.daily = daily;
@@ -73,6 +79,8 @@ internal sealed unsafe partial class PvpCombatModule : IDisposable
         this.log = log;
         this.ready = ready;
         this.duties = duties;
+        this.interop = interop;
+        this.gameGui = gameGui;
         rejectObserver = new(pi, reply => QueueReply(reply));
         if (!commands.AddHandler(Command, new CommandInfo(OnCommand)
             { AllowedInMacros = true, HelpMessage = "PvP 自动循环总开关。热键栏宏 /ltpvp toggle，另支持 on / off / status / stats。" }))
@@ -146,28 +154,35 @@ internal sealed unsafe partial class PvpCombatModule : IDisposable
     {
         try
         {
-            if (!Preferences.Current.PvpMachinistStableIcon || !client.IsLoggedIn || !client.IsPvP ||
+            var cfg = Preferences.Current;
+            if (!client.IsLoggedIn || !client.IsPvP ||
                 !daily.Ready || daily.Maintenance || condition[ConditionFlag.BetweenAreas] ||
-                condition[ConditionFlag.BetweenAreas51] || objects.LocalPlayer?.ClassJob.RowId != PvpMachinistPolicy.Job)
+                condition[ConditionFlag.BetweenAreas51] || objects.LocalPlayer?.ClassJob.RowId is not { } job ||
+                !PvpIconFilter.Enabled(client.TerritoryType, job, cfg.PvpSealRockStableIcon, cfg.PvpMachinistStableIcon))
             {
                 if (iconReady) icon.Clear();
                 iconReady = false;
                 return;
             }
+            var sealRock = client.TerritoryType == PvpIconFilter.SealRock;
             if (now >= nextIconProbe)
             {
                 nextIconProbe = now + 500;
-                iconReady = WrathReady(now);
+                // Do not bind an action resolver or query a recommendation for display.
+                iconReady = sealRock ? pi.InstalledPlugins.Any(p => p.IsLoaded && p.InternalName == "WrathCombo" &&
+                    p.Version is { Major: 1, Minor: 0, Build: 4, Revision: 29 }) : WrathReady(now);
+                if (!iconReady) icon.Clear();
             }
-            var changes = icon.Changes;
-            var filtered = icon.Suppressed;
-            icon.Update(iconReady, now);
+            if (!iconReady) return;
+            icon.Update(job, sealRock, now, interop, log, data, gameGui, wrathMode.Buttons);
             if (statsOwner != 0 && icon.Found)
             {
                 diagnostics.IconSeen = true;
-                diagnostics.IconChanges += icon.Changes - changes;
-                diagnostics.FilteredIcons += icon.Suppressed - filtered;
+                diagnostics.IconChanges += icon.Changes - lastIconChanges;
+                diagnostics.FilteredIcons += icon.Suppressed - lastIconSuppressed;
             }
+            lastIconChanges = icon.Changes;
+            lastIconSuppressed = icon.Suppressed;
         }
         catch (Exception ex)
         {
@@ -366,6 +381,16 @@ internal sealed unsafe partial class PvpCombatModule : IDisposable
         try
         {
             if (!InPvp() || objects.LocalPlayer is not { IsDead: false, Address: not 0 } player) return true;
+            // An unusable external PvE attack must not restart the manual
+            // pause on every tick. Leave unrelated duty and utility actions alone.
+            if (client.IsPvPExcludingDen && button is > 0 and < SingleTarget &&
+                data.GetExcelSheet<Skill>().GetRowOrDefault(button) is
+                    { IsPvP: false, CanTargetHostile: true, ActionCategory.RowId: 2 or 3 or 4 } wrong &&
+                wrong.ClassJob.RowId == player.ClassJob.RowId)
+            {
+                ++diagnostics.PveInputs;
+                return false;
+            }
             var now = Environment.TickCount64;
             restWindow.Reset();
             cometWindow.Reset();
@@ -410,6 +435,11 @@ internal sealed unsafe partial class PvpCombatModule : IDisposable
                     // A ground, healing or utility recommendation is left alone.
                     // Do not pass an empty hostile request to native auto-targeting.
                     var hint = manager->GetAdjustedActionId(button);
+                    if (IsPveAction(hint))
+                    {
+                        ++diagnostics.PveInputs;
+                        return false;
+                    }
                     return !unselected || hint is 0 or >= SingleTarget ||
                         data.GetExcelSheet<Skill>().GetRowOrDefault(hint) is not { } row ||
                         !IsHostile(row, player.ClassJob.RowId, false);
@@ -482,7 +512,8 @@ internal sealed unsafe partial class PvpCombatModule : IDisposable
     public void Dispose()
     {
         disposed = true;
-        icon.Clear();
+        icon.Dispose();
+        wrathMode.Reset();
         StopFocus();
         burst.Reset();
         RotationEnabled = false;

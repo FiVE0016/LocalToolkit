@@ -18,7 +18,7 @@ internal static class ToolboxHelp
         [
             "打开「战斗 → 手动目标优先」并启用，保留你在循环插件中已经开启的自动循环。状态显示「空目标自动循环」时，已适配的循环可以向技能传入对象，游戏仍保持空主目标。",
             "用鼠标、游戏选敌按键或手柄软选后确认，状态会显示所锁定的对象。手动改选会立即转移锁定。需要时可以点「锁定当前目标」或输入 /targetpriority lock。",
-            "锁敌时，可用的单体攻击集中在该敌人。锁队友时，可用的单体治疗集中在该队友。技能与锁定对象不匹配、超出施放距离或对象不可用时，该次自动技能会跳过。",
+            "锁敌时，可用的单体攻击集中在该敌人。锁队友时，可用的单体治疗集中在该队友。若需同时自动选敌，可开启「选中队友时优先支援并继续攻击」。",
             "已适配的副本脚本可能指定另一个对象。工具箱先尝试直接把对象传给该次技能。如果游戏需要实际选中，工具箱才尝试临时选中，并在该次施放请求返回后恢复你的锁定或空主目标。",
             "Lifestream 传送和 QST 执行任务时可以暂时选中水晶、任务 NPC 或任务目标。活动结束后，同一场景内会恢复之前的手动目标或空选中。换区或换角色时会清除旧目标记录。",
             "锁定的敌人持续脱战或主目标持续丢失时，自动解除锁定并恢复空目标循环。短暂丢失和其他插件借用目标期间会继续保留记录。",
@@ -26,6 +26,18 @@ internal static class ToolboxHelp
         ],
         Scope: "适用于已接入的 WrathCombo 和 BossMod PvE 循环。职业、技能、治疗阈值和开打条件由原插件决定。自身技能和范围效果按游戏规则处理。AutoDuty 的部分开怪和交互步骤需要持续选中对象，请留意路线进度。",
         Commands: ["/targetpriority on", "/targetpriority off", "/targetpriority lock", "/targetpriority release", "/targetpriority status"]);
+
+    internal static readonly HelpTopic PartySupport = new(
+        "选中队友时优先支援并继续攻击",
+        "保留选中的小队成员，攻击技能由 PvE 自动循环另选敌人。",
+        [
+            "在「战斗 → 手动目标优先」开启手动目标优先和此项。手动选中一名存活的小队成员，状态栏会显示「队友支援」。",
+            "治疗职业按原循环的治疗阈值和技能设置优先治疗该队友。没有合适的治疗时继续攻击。复活、驱散和范围技能保留原目标规则。",
+            "其他职业在战斗中会主动尝试可用的单体支援技能，例如干预、原初的勇猛、至黑之夜、极光和苏生之炎。可能消耗魔力、忠义或与自身防御共享的冷却。舞者已有舞伴时不会主动改绑。",
+            "队友超出技能距离或被遮挡时跳过该次支援。取消目标或改选敌人恢复原选敌方式。不会替你开启循环或解除收刀暂停。",
+        ],
+        Scope: "仅适用于已接入的 WrathCombo 和 BossMod PvE 自动循环。新开关默认关闭，不接管手动按键。",
+        Commands: ["/targetpriority status"]);
 
     internal static readonly HelpTopic ManualLock = new(
         "锁定当前目标与解除锁定",
@@ -139,10 +151,10 @@ internal static class ToolboxHelp
 
     internal static readonly HelpTopic CliffGuard = new(
         "悬崖保护",
-        "在已核实的 PvE 副本中，检查普通地面移动的方向。即将越过致死边缘时停止这次平移。通常只在战斗中生效。",
+        "检查 PvE 副本中的地面移动。即将越过已知外沿或走向探测到的悬空处时停止这次平移。通常只在战斗中生效。",
         [
             "在「战斗 → 悬崖保护」开启总开关。默认只拦截没有检测到手动输入的移动。走向场内和沿边移动仍可进行。",
-            "普通和梦幻神龙会按当前台面切换边界。梦幻下层按地图编号检查已碎地板，裂纹格仍可走。完整识别时显示 9/9，未识别到地板时只检查外沿。爬尾、上背和换台离开台面时暂停。各难度单独适配，完整列表见项目说明中的「悬崖保护」。",
+            "神龙三种难度会按当前台面切换边界。梦幻和幻巧战下层按地图编号检查已碎地板，裂纹格仍可走。完整识别时显示 9/9，未识别到地板时只检查外沿。爬尾、上背和换台离开台面时暂停。各难度单独适配，完整列表见项目说明中的「悬崖保护」。",
             "禁忌城邦玛哈的奥兹玛主场地在开战前也会检查圆环内外缘和三座相连的平台。离开主场地或击败奥兹玛后停止检查。",
             "状态栏会提示当前副本是否受支持。遇到持续试图越界的路线，请暂停对应的自动移动插件或手动调整路线。",
         ],
@@ -150,12 +162,22 @@ internal static class ToolboxHelp
 
     internal static readonly HelpTopic CliffGuardOutOfCombat = new(
         "非战斗时也生效",
-        "开战前和脱战后继续检查已适配场地，收刀时也生效。默认关闭，需先启用悬崖保护。",
+        "开战前和脱战后继续检查已登记边界或可探测的地面，收刀时也生效。默认关闭，需先启用悬崖保护。",
         [
             "只勾选此项时，保护范围延伸到非战斗时的自动地面移动。要检查手动移动或位移技能，请分别勾选对应选项。",
             "未勾选时通常只在战斗中生效。玛哈奥兹玛的主场地仍在开战前保护。",
         ],
         Scope: "仅限已确认的平台。切图、过场、骑乘、死亡和强制改变移动方向时暂停。需要从边缘离开时，可临时关闭保护。");
+
+    internal static readonly HelpTopic CliffGuardProbe = new(
+        "探测前方地面和位移落点",
+        "默认随悬崖保护启用。在讨伐歼灭战、大型任务等副本中，即使没有登记场地边界，也会检查前方是否有地面。",
+        [
+            "先确认脚下是实地，再向下探测 6 米。走路会复核前方和侧面。位移技能会复核落点及两侧。",
+            "开战前、手动移动、位移技能仍分别受各自开关控制。若副本需要主动跳下高台，可以临时关闭本项。关闭后仍检查已登记的场地边界。",
+            "神龙与玛哈奥兹玛使用各自的多层场地规则。缇坦妮雅两种难度在首领离场时仍检查四条边界。",
+        ],
+        Scope: "无法区分安全落差与致死落差。下方有碰撞地面、强制击退或传送时可能无法拦截。");
 
     internal static readonly HelpTopic CliffGuardManual = new(
         "同时拦截手动移动",
@@ -167,7 +189,7 @@ internal static class ToolboxHelp
 
     internal static readonly HelpTopic CliffGuardDash = new(
         "拦截危险位移技能",
-        "预测已适配技能的落点。确认落在平台外或神龙梦幻歼灭战下层已碎格时，拒绝这次技能请求。",
+        "预测已适配技能的落点。确认落在平台外或神龙梦幻与幻巧战下层已碎格时，拒绝这次技能请求。",
         [
             "开启悬崖保护后可独立勾选，对手动和自动发出的技能请求都生效。无需勾选手动移动保护。",
             "按朝向位移的技能每帧预测落点。危险时暂时禁用，转向或移动至落点安全后解除。按键或排队时检查，实际执行时再检查一次。不会重置冷却。",
@@ -268,11 +290,21 @@ internal static class ToolboxHelp
         ],
         Scope: "设置会保存。仅影响机工士 PvP 自动循环。冲刺和军用圣灵药可另行设置。");
 
+    internal static readonly HelpTopic PvpSealRockStableIcon = new(
+        "稳定尘封秘岩单体键图标",
+        "默认开启。尘封秘岩内的 WrathCombo 单体输出键固定显示当前职业的基础攻击图标。",
+        [
+            "固定图标只用于辨认按键，无法用它判断下一招或 Wrath 的暂停状态。",
+            "按键和自动循环仍即时选技，冷却和剩余次数照常更新。",
+            "机工士还需开启职业页的「稳定单体键图标」。关闭本项可在尘封秘岩恢复即时显示。",
+        ],
+        Scope: "适用于 WrathCombo 1.0.4.29。独立于自动循环开关，不修改 WrathCombo 设置。");
+
     internal static readonly HelpTopic PvpMachinistStableIcon = new(
         "稳定机工士 PvP 单体键图标",
         "过滤 WrathCombo 单体键上短暂出现的机工士技能图标。默认开启。",
         [
-            "切换后的技能图标持续约 0.18 秒才显示。手动按键和自动循环仍会按当时的目标和技能状态重新判断，可能与图标不同。",
+            "尘封秘岩还需开启「稳定尘封秘岩单体键图标」。其他 PvP 地图的图标稳定约 0.18 秒才显示。按键和自动循环仍即时选技。",
             "无需重新拖放按键。关闭本项可恢复即时显示，其他职业、原生技能和群攻键不受影响。",
         ],
         Scope: "仅在 PvP 使用 WrathCombo 1.0.4.29 自定义单体输出键时生效。本项独立于自动循环开关。");
@@ -534,17 +566,17 @@ internal static class ToolboxHelp
 
     internal static readonly HelpTopic Sprint = new(
         "PvE 自动冲刺",
-        "冲刺可用时自动尝试施放，站立不动时也可能用掉冷却。",
+        "仅在非战斗状态下移动时自动使用可用的冲刺。",
         [
             "在「战斗 → 盾姿与冲刺」开启自动冲刺。技能排队、动作锁定或施法期间会等待。",
-            "需要为机制保留冲刺时关闭此项。只想在收刀时使用，可单独勾选下方的限制。",
+            "站着不动或战斗中会保留冲刺。持续移动时，冷却结束后也会自动使用。",
         ]);
 
     internal static readonly HelpTopic SheathedSprint = new(
         "仅在收刀状态下自动冲刺",
         "限制自动冲刺的施放时机，拔出武器时保留冲刺。",
         [
-            "先开启 PvE 自动冲刺，再勾选此项。收刀后只要冲刺可用就可能触发。",
+            "先开启 PvE 自动冲刺，再勾选此项。此时还需收刀，非战斗时移动才会触发。",
             "此限制与「收刀暂停」独立，也不会限制手动使用冲刺。",
         ]);
 
@@ -575,6 +607,7 @@ internal static class ToolboxHelp
             WindowHelpTopics.ConfirmGroupClose,
             WindowHelpTopics.HideToCorner,
             WindowHelpTopics.ExpandCorner,
+            WindowHelpTopics.CornerButtonHoverOnly,
             WindowHelpTopics.Ordering,
             WindowHelpTopics.ToggleAll,
         ]),
@@ -597,7 +630,7 @@ internal static class ToolboxHelp
         ("战斗 · 选敌与循环",
         [
             IncomingAutoTarget, MovementCast, SheathedAutomation,
-            TargetPriority, ManualLock, TargetDeathRelease, SingleTarget, TwoEnemies,
+            TargetPriority, PartySupport, ManualLock, TargetDeathRelease, SingleTarget, TwoEnemies,
         ]),
         ("战斗 · 近战自动身位",
         [
@@ -605,7 +638,7 @@ internal static class ToolboxHelp
             MeleePositionalLead, MeleePositionalBuffer, MeleePositionalJobs,
         ]),
         ("战斗 · 群攻自动站位", [AutoAoePosition]),
-        ("战斗 · 悬崖保护", [CliffGuard, CliffGuardOutOfCombat, CliffGuardManual, CliffGuardDash, CliffDashDirections]),
+        ("战斗 · 悬崖保护", [CliffGuard, CliffGuardOutOfCombat, CliffGuardProbe, CliffGuardManual, CliffGuardDash, CliffDashDirections]),
         ("战斗 · 界面显示", [JobGaugesBehindUi, QuickPanelOnTop]),
         ("战斗 · 坦克与战斗目标",
         [
@@ -614,7 +647,7 @@ internal static class ToolboxHelp
         ("PvP · 选敌与自动循环",
         [
             PvpTargeting, PvpPreferSelected, PvpFocusFire, PvpRotation, PvpAllSkills, PvpWhileSheathed, PvpMachinistAllAttacks,
-            PvpMachinistStableIcon, PvpSummonerLimit, PvpSummonerComet, PvpPaladinLimit, PvpWarriorLimit,
+            PvpMachinistStableIcon, PvpSealRockStableIcon, PvpSummonerLimit, PvpSummonerComet, PvpPaladinLimit, PvpWarriorLimit,
             PvpWarriorFrontlinePull, PvpPractice,
         ]),
         ("PvP · 自动循环中的技能",
@@ -625,12 +658,14 @@ internal static class ToolboxHelp
         ("PvP · WrathCombo 兼容补丁", [WrathPvpMonkFix]),
         ("道具与收纳",
         [
-            MaintenanceHelpTopics.Potions, MaintenanceHelpTopics.PotionDutyOnly, MaintenanceHelpTopics.Dresser,
+            MaintenanceHelpTopics.Potions, MaintenanceHelpTopics.PotionDutyOnly, MaintenanceHelpTopics.PotionCombatOnly,
+            MaintenanceHelpTopics.BestGearset, MaintenanceHelpTopics.Dresser,
             MaintenanceHelpTopics.Cabinet, MaintenanceHelpTopics.CabinetModified,
         ]),
         ("插件汉化", [MaintenanceHelpTopics.Translations, .. MaintenanceHelpTopics.TranslationOptions.Values]),
         ("维护 · Daily Routines 兼容", [MaintenanceHelpTopics.DailyCompatibility]),
-        ("维护 · 启动、退出与闲置", [MaintenanceHelpTopics.Session, MaintenanceHelpTopics.ExitCountdown, MaintenanceHelpTopics.Idle]),
+        ("维护 · 启动、退出与闲置", [MaintenanceHelpTopics.Session, MaintenanceHelpTopics.ExitCountdown,
+            MaintenanceHelpTopics.DeveloperModeNotice, MaintenanceHelpTopics.Idle]),
         ("维护 · 插件图标与仓库",
         [
             MaintenanceHelpTopics.IconsAuto, MaintenanceHelpTopics.IconsFill, MaintenanceHelpTopics.IconsReload,

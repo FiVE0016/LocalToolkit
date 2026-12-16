@@ -8,10 +8,12 @@ internal sealed unsafe partial class DockManager
 {
     private readonly Dictionary<ScreenRect, int> cornerSlots = [];
 
-    private void DrawCornerButton(ManagedGroup group)
+    private static float CornerButtonSize() => Math.Clamp(MathF.Ceiling(ImGui.GetFrameHeight() + 4), 28, 40);
+
+    private void CollapseToCorner(ManagedGroup group)
     {
         // The normal host is not submitted at all. Its viewport must not cover the
-        // desktop or receive clicks outside this square, even with separate viewports.
+        // desktop while only an expand triangle is visible.
         var changed = !group.Collapsed || group.Dirty;
         group.CornerButtonVisible = true;
         group.Collapsed = true;
@@ -20,7 +22,10 @@ internal sealed unsafe partial class DockManager
         group.Dirty = false;
         if (tabDragGroupId == group.Id) tabDrag.Reset();
         if (changed) save();
+    }
 
+    private void DrawCornerButton(ManagedGroup group, bool collapsed)
+    {
         // Even a borderless group needs a reachable button when the taskbar is visible.
         var viewport = ImGui.GetMainViewport();
         var area = (ImGui.GetIO().ConfigFlags & ImGuiConfigFlags.ViewportsEnable) != 0
@@ -29,8 +34,10 @@ internal sealed unsafe partial class DockManager
         if (area.Width <= 0 || area.Height <= 0) return;
         var slot = cornerSlots.GetValueOrDefault(area);
         cornerSlots[area] = slot + 1;
-        var size = Math.Clamp(MathF.Ceiling(ImGui.GetFrameHeight() + 6), 28, 48);
-        var pos = CornerPosition(area, config.ExpandCorner, size, slot);
+        var size = CornerButtonSize();
+        var corner = config.ExpandCorner;
+        var pos = CornerPosition(area, corner, size, slot);
+        var shape = CornerTriangle.Create(pos, size, corner);
         var windowClass = new ImGuiWindowClass
         {
             ViewportFlagsOverrideSet = ImGuiViewportFlags.NoDecoration | ImGuiViewportFlags.NoTaskBarIcon |
@@ -44,38 +51,42 @@ internal sealed unsafe partial class DockManager
         ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, Vector2.Zero);
         ImGui.PushStyleVar(ImGuiStyleVar.WindowBorderSize, 0f);
         ImGui.PushStyleVar(ImGuiStyleVar.WindowRounding, 0f);
-        const ImGuiWindowFlags flags = ImGuiWindowFlags.NoDecoration | ImGuiWindowFlags.NoMove |
+        var flags = ImGuiWindowFlags.NoDecoration | ImGuiWindowFlags.NoMove | ImGuiWindowFlags.NoBackground |
             ImGuiWindowFlags.NoScrollWithMouse | ImGuiWindowFlags.NoSavedSettings | ImGuiWindowFlags.NoDocking |
             ImGuiWindowFlags.NoFocusOnAppearing | ImGuiWindowFlags.NoNavFocus;
+        var mouse = ImGui.GetMousePos();
+        if (mouse.X >= pos.X && mouse.X < pos.X + size && mouse.Y >= pos.Y && mouse.Y < pos.Y + size &&
+            !shape.Contains(mouse))
+            flags |= ImGuiWindowFlags.NoMouseInputs;
         var visible = ImGui.Begin($"###LocalToolkit.WinMan.Expand.{group.Id}", flags);
         try
         {
             if (!visible) return;
-            UpdateHostTopMost(ImGuiP.GetCurrentWindow());
-            var clicked = ImGui.InvisibleButton("##Expand", new Vector2(size));
-            var hovered = ImGui.IsItemHovered();
-            var draw = ImGui.GetWindowDrawList();
-            var start = ImGui.GetItemRectMin();
-            var end = ImGui.GetItemRectMax();
-            draw.AddRectFilled(start, end, ImGui.IsItemActive() ? 0xFF564330u : hovered ? 0xFF866138u : 0xFF453327u);
-            // Four outward corners keep the button independent of font and language.
-            var center = (start + end) * 0.5f;
-            var radius = MathF.Round(size * 0.24f);
-            var arm = MathF.Round(radius * 0.75f);
-            var stroke = MathF.Max(2, MathF.Round(size * 0.07f));
-            for (var x = -1; x <= 1; x += 2)
-                for (var y = -1; y <= 1; y += 2)
-                {
-                    var p = center + new Vector2(x, y) * radius;
-                    draw.AddLine(p, p - new Vector2(x * arm, 0), 0xFFFFFFFF, stroke);
-                    draw.AddLine(p, p - new Vector2(0, y * arm), 0xFFFFFFFF, stroke);
-                }
-            if (hovered && config.Groups.Count > 1) ImGui.SetTooltip(group.Title);
+            var window = ImGuiP.GetCurrentWindow();
+            UpdateHostTopMost(window);
+            // The restored host and its active tab must never take the next click here.
+            ImGuiP.BringWindowToDisplayFront(window);
+            shape = CornerTriangle.Create(ImGui.GetWindowPos(), size, corner);
+            ClipCornerViewport(window, corner, size);
+            var clicked = ImGui.InvisibleButton("##Expand", new Vector2(size)) &&
+                shape.Contains(mouse) && shape.Contains(ImGui.GetIO().MouseClickedPos[0]);
+            var hovered = shape.Contains(mouse) && ImGui.IsItemHovered();
+            var pressed = hovered && ImGui.IsItemActive();
+            var show = !config.CornerButtonHoverOnly || hovered;
+            var alpha = pressed ? 196u : hovered ? 156u : 112u;
+            SetCornerOpacity(window, show, alpha);
+            if (show)
+                ImGui.GetWindowDrawList().AddTriangleFilled(shape.Origin, shape.A, shape.B, alpha << 24);
+            if (hovered && config.Groups.Count > 1)
+                ImGui.SetTooltip($"{group.Title} · {(collapsed ? "展开" : "收起")}");
             if (clicked)
             {
-                group.PendingCollapse = false;
-                group.Collapsed = false;
-                save();
+                group.PendingCollapse = !collapsed;
+                if (collapsed)
+                {
+                    group.Collapsed = false;
+                    save();
+                }
             }
         }
         finally
@@ -85,13 +96,37 @@ internal sealed unsafe partial class DockManager
         }
     }
 
+    private readonly record struct CornerTriangle(Vector2 Origin, Vector2 A, Vector2 B)
+    {
+        internal static CornerTriangle Create(Vector2 pos, float size, ExpandButtonCorner corner)
+        {
+            var left = corner is ExpandButtonCorner.TopLeft or ExpandButtonCorner.BottomLeft;
+            var top = corner is ExpandButtonCorner.TopLeft or ExpandButtonCorner.TopRight;
+            var origin = pos + new Vector2(left ? 0 : size, top ? 0 : size);
+            var x = origin + new Vector2(left ? size : -size, 0);
+            var y = origin + new Vector2(0, top ? size : -size);
+            // ImGui filled paths use clockwise winding, including mirrored corners.
+            return left == top ? new(origin, x, y) : new(origin, y, x);
+        }
+
+        internal bool Contains(Vector2 mouse)
+        {
+            var min = Vector2.Min(A, B);
+            var max = Vector2.Max(A, B);
+            if (mouse.X < min.X || mouse.Y < min.Y || mouse.X >= max.X || mouse.Y >= max.Y)
+                return false;
+            var distance = Vector2.Abs(new Vector2(MathF.Floor(mouse.X), MathF.Floor(mouse.Y)) + new Vector2(0.5f) - Origin);
+            return distance.X + distance.Y <= max.X - min.X;
+        }
+    }
+
     internal static Vector2 CornerPosition(ScreenRect area, ExpandButtonCorner corner, float size, int slot)
     {
-        const float margin = 6f;
-        var step = size + margin;
-        var columns = Math.Max(1, (int)((area.Width - margin) / step));
-        var x = margin + slot % columns * step;
-        var y = margin + slot / columns * step;
+        const float spacing = 6f;
+        var step = size + spacing;
+        var columns = Math.Max(1, (int)((area.Width + spacing) / step));
+        var x = slot % columns * step;
+        var y = slot / columns * step;
         var left = corner is ExpandButtonCorner.TopLeft or ExpandButtonCorner.BottomLeft;
         var bottom = corner is ExpandButtonCorner.BottomLeft or ExpandButtonCorner.BottomRight;
         var maxX = Math.Max(area.X, area.Right - size);

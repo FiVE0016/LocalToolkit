@@ -41,12 +41,14 @@ internal sealed unsafe class AutoPotionModule : IDisposable
         this.objects = objects;
         this.data = data;
         this.log = log;
-        log.Information("[自动喝药] 模块已就绪，开关{State}。", Enabled ? "已启用" : "已关闭");
+        log.Information("[自动喝药] 模块已就绪，开关{State}，仅限副本 {DutyOnly}，仅限战斗 {CombatOnly}。",
+            Enabled ? "已启用" : "已关闭", DutyOnly, CombatOnly);
         framework.Update += Update;
     }
 
     internal bool Enabled => preferences.Current.AutoUseHealingPotions;
     internal bool DutyOnly => preferences.Current.AutoUseHealingPotionsInDutyOnly;
+    internal bool CombatOnly => preferences.Current.AutoUseHealingPotionsInCombatOnly;
     internal bool Available => !failed && ActionManager.MemberFunctionPointers.GetActionStatus != null &&
         ActionManager.MemberFunctionPointers.UseAction != null &&
         InventoryManager.MemberFunctionPointers.GetInventoryContainer != null;
@@ -57,6 +59,15 @@ internal sealed unsafe class AutoPotionModule : IDisposable
     internal void SetDutyOnly(bool enabled) =>
         preferences.Update(configuration => configuration.AutoUseHealingPotionsInDutyOnly = enabled);
 
+    internal void SetCombatOnly(bool enabled) =>
+        preferences.Update(configuration => configuration.AutoUseHealingPotionsInCombatOnly = enabled);
+
+    private static bool AllowsUse(Configuration settings, ICondition flags) =>
+        settings.AutoUseHealingPotions &&
+        (!settings.AutoUseHealingPotionsInCombatOnly || flags[ConditionFlag.InCombat]) &&
+        (!settings.AutoUseHealingPotionsInDutyOnly || flags[ConditionFlag.BoundByDuty] ||
+            flags[ConditionFlag.BoundByDuty56] || flags[ConditionFlag.BoundByDuty95]);
+
     private void Update(IFramework _)
     {
         if (disposed || !Enabled)
@@ -66,8 +77,7 @@ internal sealed unsafe class AutoPotionModule : IDisposable
             return;
         nextPoll = now + 200;
         if (!Available || !client.IsLoggedIn || client.IsPvP ||
-            (DutyOnly && !condition[ConditionFlag.BoundByDuty] &&
-                !condition[ConditionFlag.BoundByDuty56] && !condition[ConditionFlag.BoundByDuty95]) ||
+            !AllowsUse(preferences.Current, condition) ||
             condition[ConditionFlag.BetweenAreas] || condition[ConditionFlag.BetweenAreas51] ||
             condition[ConditionFlag.OccupiedInCutSceneEvent] || condition[ConditionFlag.WatchingCutscene] ||
             condition[ConditionFlag.WatchingCutscene78] || condition[ConditionFlag.Casting])
@@ -91,7 +101,7 @@ internal sealed unsafe class AutoPotionModule : IDisposable
                 return;
 
             var potion = ChooseReadyPotion(manager, currentHp, maxHp, preferred);
-            if (potion is not { } selected || disposed || !Enabled)
+            if (potion is not { } selected || disposed || !AllowsUse(preferences.Current, condition))
                 return;
 
             nextPoll = now + 1_200;

@@ -30,8 +30,10 @@ public sealed class Plugin : IDalamudPlugin
     private readonly GlamourOutfitModule? glamourOutfits;
     private readonly CabinetAutoStore? cabinetAutoStore;
     private readonly AutoPotionModule? autoPotion;
+    private readonly AutoGearsetModule? autoGearset;
     private readonly IdleKeepAlive? idleKeepAlive;
     private readonly SessionShortcuts? session;
+    private readonly DeveloperModeNotice? developerModeNotice;
     private readonly PluginTranslationManager? translations;
     private readonly PlayerUtilityModule? playerUtility;
     private readonly SheathedAutomationModule? sheathedAutomation;
@@ -48,6 +50,12 @@ public sealed class Plugin : IDalamudPlugin
     {
         this.commands = commands;
         var preferences = new ToolboxPreferences(LoadPreferences(pi, log), pi.SavePluginConfig);
+        try
+        {
+            developerModeNotice = new(chat, preferences);
+            log.Information("隐藏卫月开发者模式提示 {HideNotice}。", preferences.Current.HideDeveloperModeNotice);
+        }
+        catch (Exception ex) { log.Warning("开发者模式提示过滤未加载。{Error}", DiagnosticPrivacy.Error(ex)); }
         daily = new DailyStartup(pi, framework, preferences, log);
         try { pvpMonkFix = new(daily, pi, preferences, framework, log); }
         catch (Exception error) { log.Warning("[PvP] 武僧连击补丁未加载。{Error}", DiagnosticPrivacy.Error(error)); }
@@ -65,7 +73,7 @@ public sealed class Plugin : IDalamudPlugin
         try
         {
             pvpCombat = new(preferences, daily, pi, framework, clientState, condition, objects, targets, party,
-                data, commands, chat, log, dutyState, () => movementCast?.SkillGuardReady == true);
+                data, commands, chat, log, dutyState, interop, gameGui, () => movementCast?.SkillGuardReady == true);
         }
         catch (Exception ex) { log.Warning("[PvP] 选敌未加载。{Error}", DiagnosticPrivacy.Error(ex)); }
         try
@@ -83,10 +91,12 @@ public sealed class Plugin : IDalamudPlugin
                 () => movementCast?.SkillGuardReady == true);
         }
         catch (Exception ex) { log.Warning("悬崖保护未加载。{Error}", DiagnosticPrivacy.Error(ex)); }
+        var partySupport = new PartySupport(preferences, framework, clientState, condition, objects, targets, party, data, log,
+            () => targetPriority?.SupportLock() ?? 0, () => sheathedAutomation?.IsPaused() == true);
         try
         {
             movementCast = new MovementCastModule(pi, preferences, interop, framework, clientState, condition,
-                objects, commands, chat, log, targets, data, cliffGuard, pvpCombat);
+                objects, commands, chat, log, targets, data, cliffGuard, pvpCombat, partySupport);
         }
         catch (Exception ex)
         {
@@ -103,7 +113,7 @@ public sealed class Plugin : IDalamudPlugin
         try
         {
             targetPriority = new TargetPriorityModule(daily, pi, preferences, interop, commands, framework, clientState,
-                condition, objects, targets, data, chat, log, lifecycle, scanner, () => sheathedAutomation?.IsPaused() == true,
+                condition, objects, targets, data, chat, log, lifecycle, scanner, partySupport, () => sheathedAutomation?.IsPaused() == true,
                 () => movementCast?.Enabled == true, action => movementCast?.ShouldDelayBossAction(action) == true,
                 () => wrathIpcStatus?.Availability ?? WrathIpcAvailability.Unavailable,
                 () => wrathTankTarget?.CombatAssistanceEnabled == true,
@@ -119,9 +129,9 @@ public sealed class Plugin : IDalamudPlugin
         {
             wrathTankTarget = new WrathTankTargetAdapter(daily, pi, preferences, framework, clientState, condition, objects,
                 data, log, () => targetPriority?.HasProtectedTarget() == true, () => sheathedAutomation?.IsPaused() == true,
-                targets, () => targetPriority?.ManualCombatLock() ?? 0, () => targetPriority?.HasBorrowedTarget() == true,
+                targets, () => targetPriority?.AttackLock() ?? 0, () => targetPriority?.HasBorrowedTarget() == true,
                 (action, target) => combatApproach?.Request(action, target),
-                target => combatApproach?.PreferReachableTarget(target));
+                target => combatApproach?.PreferReachableTarget(target)) { PartySupport = partySupport };
         }
         catch (Exception ex)
         {
@@ -246,6 +256,15 @@ public sealed class Plugin : IDalamudPlugin
 
         try
         {
+            autoGearset = new AutoGearsetModule(preferences, framework, clientState, condition, objects, log, interop, data);
+        }
+        catch (Exception ex)
+        {
+            log.Warning("[套装更新] 初始化失败。{Error}", DiagnosticPrivacy.Error(ex));
+        }
+
+        try
+        {
             autoPotion = new AutoPotionModule(preferences, framework, clientState, condition, objects, data, log);
         }
         catch (Exception ex)
@@ -273,10 +292,11 @@ public sealed class Plugin : IDalamudPlugin
         {
             windowManager = new WindowManagerModule(pi, commands, log, framework, clientState, condition, interop,
                 new DutyGuideTitle(clientState, dutyState, data),
-                installerIcons => MaintenancePanel.DrawMaintenance(retry, iconFix, squadron, installerIcons, idleKeepAlive, session, daily),
+                installerIcons => MaintenancePanel.DrawMaintenance(retry, iconFix, squadron, installerIcons,
+                    idleKeepAlive, session, daily, developerModeNotice),
                 () => MaintenancePanel.DrawCombat(targetPriority, sheathedAutomation, incomingAutoTarget, movementCast, wrathTankTarget,
                     playerUtility, daily, positionals, jobGauges, cliffGuard, quickPanel, areaPosition),
-                () => MaintenancePanel.DrawItems(autoPotion, glamourOutfits, cabinetAutoStore),
+                () => MaintenancePanel.DrawItems(autoPotion, glamourOutfits, cabinetAutoStore, preferences, autoGearset),
                 () =>
                 {
                     if (translations != null) translations.Draw();
@@ -309,6 +329,7 @@ public sealed class Plugin : IDalamudPlugin
 
     public void Dispose()
     {
+        developerModeNotice?.Dispose();
         daily.Dispose();
         translations?.Dispose();
         session?.Dispose();
@@ -325,6 +346,7 @@ public sealed class Plugin : IDalamudPlugin
         jobGauges?.Dispose();
         playerUtility?.Dispose();
         idleKeepAlive?.Dispose();
+        autoGearset?.Dispose();
         autoPotion?.Dispose();
         cabinetAutoStore?.Dispose();
         glamourOutfits?.Dispose();

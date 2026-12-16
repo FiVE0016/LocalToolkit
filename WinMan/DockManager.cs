@@ -54,6 +54,7 @@ internal sealed unsafe partial class DockManager
 
     // 本帧已摆好位置并允许显示的成员。原插件可能在布局之后才第一次提交窗口。
     private readonly HashSet<ManagedMember> presentedMembers = [];
+    private readonly HashSet<nint> hiddenTooltipOwners = [];
     private const string AiWindowId = "###AI debug window";
     private long nextAiTitleRead;
     private (string? Title, bool? Running) aiTitle;
@@ -101,7 +102,7 @@ internal sealed unsafe partial class DockManager
         : this(configuration, saveConfig, pluginLog, new RenderDispatcher(pi), Path.Combine(pi.GetPluginConfigDirectory(), "diagnostics"))
     {
         this.pi = pi;
-        windowClose = new WindowCloseBridge(interop, pluginLog);
+        windowClose = new WindowCloseBridge(interop, pluginLog, FilterMemberMouse);
         bossRadarTitle = new BossRadarTabTitle(pi);
     }
 
@@ -484,6 +485,7 @@ internal sealed unsafe partial class DockManager
             presentedMembers.Clear();
             if (!hidden)
                 foreach (var group in config.Groups.ToArray()) DrawGroup(group);
+            PrepareMemberInput(context);
             // 启动整理、登出和全局隐藏期间不能靠窗口缺席推断关闭。
             if (!hidden && !startupHold && !startupPending && !LoggingOut && !IsUnloading()) UpdateMemberOpenState();
             if (memberDataChanged)
@@ -559,11 +561,12 @@ internal sealed unsafe partial class DockManager
             var area = ScreenGeometry.SelectWorkArea(recover, MonitorLayout.WorkAreas());
             group.PendingBounds = ScreenGeometry.RecoverToWorkArea(recover, area, new Vector2(MinGroupWidth, MinGroupHeight));
         }
-        // Before setting any next-window state, submit just the small button when hidden.
-        if (config.HideToCorner && group.WindowMode != GroupWindowMode.Normal &&
-            (group.PendingCollapse ?? group.Collapsed))
+        // Keep the same corner window, ID and slot on both sides of a toggle.
+        var cornerMode = config.HideToCorner && group.WindowMode != GroupWindowMode.Normal;
+        if (cornerMode && (group.PendingCollapse ?? group.Collapsed))
         {
-            DrawCornerButton(group);
+            CollapseToCorner(group);
+            DrawCornerButton(group, collapsed: true);
             return;
         }
         if (group.CornerButtonVisible)
@@ -625,14 +628,16 @@ internal sealed unsafe partial class DockManager
             | ImGuiWindowFlags.NoResize;
         if (group.WindowMode != GroupWindowMode.Normal) flags |= ImGuiWindowFlags.NoMove;
         if (fullscreen) flags |= ImGuiWindowFlags.NoTitleBar | ImGuiWindowFlags.NoCollapse;
+        if (cornerMode) flags |= ImGuiWindowFlags.NoCollapse;
         // ImGui's inner titlebar and the OS viewport decorations are separate.
         // Submit the class in every mode so restoring also clears our per-host override.
         var windowClass = new ImGuiWindowClass();
-        windowClass.ViewportFlagsOverrideSet = fullscreen ? ImGuiViewportFlags.NoDecoration : ImGuiViewportFlags.None;
+        windowClass.ViewportFlagsOverrideSet = fullscreen || cornerMode ? ImGuiViewportFlags.NoDecoration : ImGuiViewportFlags.None;
         ImGui.SetNextWindowClass(ref windowClass);
         if (group.WindowMode != GroupWindowMode.Normal)
             PreferGameViewport(group.Bounds.Position, new Vector2(Math.Max(160, group.Bounds.Width), stripHeight));
-        var visible = ImGui.Begin(group.NativeName, ref open, flags);
+        // No native close hit box underneath the triangle, including on the double-click frame.
+        var visible = cornerMode ? ImGui.Begin(group.NativeName, flags) : ImGui.Begin(group.NativeName, ref open, flags);
         try
         {
             var window = ImGuiP.GetCurrentWindow();
@@ -687,6 +692,7 @@ internal sealed unsafe partial class DockManager
         // 兜底：鼠标已松开但这一帧没走到标签栏的提交分支（例如组合刚好被折叠），
         // 直接丢弃这次拖动，不让状态跨帧残留。
         if (!ImGui.IsMouseDown(ImGuiMouseButton.Left) && tabDrag.Active && tabDragGroupId == group.Id) tabDrag.Reset();
+        if (cornerMode) DrawCornerButton(group, collapsed: false);
         if (!open) Release(group);
     }
 
@@ -997,13 +1003,29 @@ internal sealed unsafe partial class DockManager
     // 下一次 Begin 自行恢复标志，无须改坐标或直接操作系统窗口。
     private void ApplyMemberVisibility(ImGuiContext* context)
     {
+        hiddenTooltipOwners.Clear();
         foreach (var group in config.Groups)
         foreach (var member in group.Members)
         {
             if (!hidden && presentedMembers.Contains(member)) continue;
             var window = ResolveWindow(member);
             if (window.Handle == null || !window.Active || window.LastFrameActive != context->FrameCount) continue;
-            HideForThisFrame(context, window);
+            HideForThisFrame(context, window, hiddenTooltipOwners);
+        }
+
+        // ACT 等窗口直接检测单元格坐标，NoInputs 不能阻止它们在本帧创建独立提示框。
+        // 提示框不在 ChildWindows 中，按 Begin 时的调用者识别，避免误伤弹窗和其他标签。
+        if (hiddenTooltipOwners.Count != 0)
+        {
+            var windows = ImGui.GetCurrentContext().Windows;
+            for (var i = 0; i < windows.Size; i++)
+            {
+                var tip = windows[i];
+                if ((tip.Flags & ImGuiWindowFlags.Tooltip) == 0 || !tip.Active ||
+                    tip.LastFrameActive != context->FrameCount ||
+                    !hiddenTooltipOwners.Contains((nint)tip.Handle->ParentWindowInBeginStack)) continue;
+                HideForThisFrame(context, tip);
+            }
         }
 
         // 仅处理 ImGui 隐式创建的兜底窗口，不按尺寸或位置猜测其他窗口的用途。
@@ -1012,21 +1034,22 @@ internal sealed unsafe partial class DockManager
             HideForThisFrame(context, fallback);
     }
 
-    private static void HideForThisFrame(ImGuiContext* context, ImGuiWindowPtr window)
+    private static void HideForThisFrame(ImGuiContext* context, ImGuiWindowPtr window, HashSet<nint>? owners = null)
     {
+        owners?.Add((nint)window.Handle);
         window.Handle->Hidden = 1;
         window.Handle->Flags |= ImGuiWindowFlags.NoInputs;
         if (context->ActiveIdWindow == window.Handle && context->ActiveId != 0) ImGuiP.ClearActiveID();
         if (context->HoveredWindow == window.Handle) context->HoveredWindow = null;
         if (context->HoveredWindowUnderMovingWindow == window.Handle) context->HoveredWindowUnderMovingWindow = null;
-        // 子窗口有独立的命中区域。弹窗和提示框保留原有行为。
+        // 子窗口也可以生成独立提示。弹窗、模态框和它们自己的提示不跟随成员隐藏。
         var children = window.Handle->DC.ChildWindows;
         for (var i = 0; i < children.Size; i++)
         {
             ImGuiWindowPtr child = children[i];
             if (child.Handle == null || !child.Active || child.ParentWindow.Handle != window.Handle ||
                 (child.Flags & (ImGuiWindowFlags.Popup | ImGuiWindowFlags.Tooltip | ImGuiWindowFlags.Modal)) != 0) continue;
-            HideForThisFrame(context, child);
+            HideForThisFrame(context, child, owners);
         }
     }
 
@@ -1333,9 +1356,18 @@ internal sealed unsafe partial class DockManager
         // The toolbar remains visible in borderless mode, giving it a reliable exit.
         ImGui.PushID("WindowControls");
         var corner = config.HideToCorner && group.WindowMode != GroupWindowMode.Normal;
-        if (ImGui.SmallButton(corner ? "隐藏##Minimize" : "-##Minimize")) Minimize(group);
-        if (ImGui.IsItemHovered()) ImGui.SetTooltip(corner ? "收起组合，点角落图标展开" : "最小化为标题栏");
-        ImGui.SameLine();
+        if (corner)
+        {
+            // Reserve space in the top left even in borderless mode, where there is no title bar.
+            if (config.ExpandCorner == ExpandButtonCorner.TopLeft)
+                ImGui.SetCursorPosX(ImGui.GetCursorPosX() + CornerButtonSize() + ImGui.GetStyle().ItemSpacing.X);
+        }
+        else
+        {
+            if (ImGui.SmallButton("-##Minimize")) Minimize(group);
+            if (ImGui.IsItemHovered()) ImGui.SetTooltip("最小化为标题栏");
+            ImGui.SameLine();
+        }
         if (ImGui.SmallButton(group.WindowMode == GroupWindowMode.Maximized ? "还原##Maximize" : "[]##Maximize"))
             SetWindowMode(group, group.WindowMode == GroupWindowMode.Maximized ? GroupWindowMode.Normal : GroupWindowMode.Maximized);
         if (ImGui.IsItemHovered()) ImGui.SetTooltip("最大化到当前屏幕工作区／还原");
@@ -1343,6 +1375,17 @@ internal sealed unsafe partial class DockManager
         if (ImGui.SmallButton(group.WindowMode == GroupWindowMode.Fullscreen ? "退出全屏##Fullscreen" : "全屏##Fullscreen"))
             SetWindowMode(group, group.WindowMode == GroupWindowMode.Fullscreen ? GroupWindowMode.Normal : GroupWindowMode.Fullscreen);
         if (ImGui.IsItemHovered()) ImGui.SetTooltip("当前屏幕无边框全屏／还原");
+        if (corner)
+        {
+            ImGui.SameLine(0, ImGui.GetStyle().ItemSpacing.X * 2.5f);
+            ImGui.PushStyleColor(ImGuiCol.Button, 0xB444394Au);
+            ImGui.PushStyleColor(ImGuiCol.ButtonHovered, 0xFF56459Eu);
+            ImGui.PushStyleColor(ImGuiCol.ButtonActive, 0xFF42317Cu);
+            var close = ImGui.SmallButton("× 关闭组合##CloseGroup");
+            ImGui.PopStyleColor(3);
+            if (ImGui.IsItemHovered()) ImGui.SetTooltip("解除组合并还原成员窗口");
+            if (close) Release(group);
+        }
         if (group.WindowMode == GroupWindowMode.Normal)
         {
             // 缩放：组合底边已经属于成员窗口，原生拖边框不适用，改为按住「尺寸」拖动。

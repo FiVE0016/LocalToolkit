@@ -17,6 +17,8 @@ internal static unsafe partial class Program
     [UnmanagedCallersOnly] static void GetSize(ImGuiViewport* v, Vector2* value) => *value = v->Size;
     [UnmanagedCallersOnly] static void SetGeometry(ImGuiViewport* v, Vector2 value) { }
     [UnmanagedCallersOnly] static void SetTitle(ImGuiViewport* v, byte* name) { }
+    static readonly Dictionary<uint, float> opacity = [];
+    [UnmanagedCallersOnly] static void SetOpacity(ImGuiViewport* v, float alpha) => opacity[v->ID] = alpha;
     [DllImport("cimgui.dll", EntryPoint = "ImGuiPlatformIO_Set_Platform_GetWindowPos")]
     static extern void RegisterGetPos(ImGuiPlatformIO* platform, delegate* unmanaged<ImGuiViewport*, Vector2*, void> callback);
     [DllImport("cimgui.dll", EntryPoint = "ImGuiPlatformIO_Set_Platform_GetWindowSize")]
@@ -55,6 +57,7 @@ internal static unsafe partial class Program
             platform.PlatformShowWindow = (delegate* unmanaged<ImGuiViewport*, void>)&ShowViewport;
             platform.PlatformSetWindowPos = platform.PlatformSetWindowSize = (delegate* unmanaged<ImGuiViewport*, Vector2, void>)&SetGeometry;
             platform.PlatformSetWindowTitle = (delegate* unmanaged<ImGuiViewport*, byte*, void>)&SetTitle;
+            platform.PlatformSetWindowAlpha = (delegate* unmanaged<ImGuiViewport*, float, void>)&SetOpacity;
             RegisterGetPos(platform.Handle, &GetPos);
             RegisterGetSize(platform.Handle, &GetSize);
             ImGui.GetMainViewport().Handle->PlatformUserData = context.Handle;
@@ -208,8 +211,16 @@ internal static unsafe partial class Program
                     var leftBar = ImGuiP.FindWindowByName((string)Read(group, "NativeName")!);
                     Check(Active(mainBar) && !mainBar.ViewportOwned && !ImGuiP.FindWindowByName(ordinary).ViewportOwned &&
                         Active(leftBar) && leftBar.Pos.X < 0 && shown.Contains(leftBar.ID) && shown.Contains(id) &&
-                        shown.Count == 2 && Read(mgr, "IndependentWindowCount") is 2,
-                        mode + " uses independent surfaces only for the left bar and selected member");
+                        Active(Expand(primary)) && !Expand(primary).ViewportOwned && Active(Expand(group)) &&
+                        shown.Contains(Expand(group).ID) && shown.Count == 3 && Read(mgr, "IndependentWindowCount") is 3,
+                        mode + " keeps the same toggle over the left bar and selected member");
+                    var toggle = Expand(group);
+                    Check(opacity.GetValueOrDefault(toggle.ID) is > 0.2f and < 0.8f &&
+                        !opacity.ContainsKey(ImGui.GetMainViewport().ID), mode + " only detached toggle changes opacity");
+                    Write(config, "CornerButtonHoverOnly", true); Tick(4);
+                    Check(opacity.GetValueOrDefault(toggle.ID) is > 0 and < 0.01f && toggle.DrawList.VtxBuffer.Size == 0,
+                        mode + " detached toggle hides pixels and retains a live surface outside hover");
+                    Write(config, "CornerButtonHoverOnly", false); Tick(4);
                     Run("Minimize", primary);
                     Run("Minimize", group);
                     Tick(6);
@@ -220,7 +231,7 @@ internal static unsafe partial class Program
                     Run("RevealWindow", ordinary);
                     Run("RevealWindow", name);
                     Tick(6);
-                    Check(shown.Contains(id) && shown.Count == 2 && !Active(Expand(primary)) && !Active(Expand(group)),
+                    Check(shown.Contains(id) && shown.Count == 3 && Active(Expand(primary)) && Active(Expand(group)) && shown.Contains(Expand(group).ID),
                         mode + " expands both groups back onto their own displays");
                 }
                 Run("Release", primary);
@@ -245,6 +256,7 @@ internal static unsafe partial class Program
             ImGui.DestroyContext(context);
             ImGui.SetCurrentContext(previous);
             shown.Clear();
+            opacity.Clear();
         }
     }
 }

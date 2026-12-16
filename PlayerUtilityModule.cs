@@ -3,6 +3,7 @@ using Dalamud.Game.ClientState.Objects.SubKinds;
 using Dalamud.Plugin.Services;
 using FFXIVClientStructs.FFXIV.Client.Game;
 using FFXIVClientStructs.FFXIV.Client.Game.Character;
+using FFXIVClientStructs.FFXIV.Client.UI.Agent;
 
 namespace LocalToolkit;
 
@@ -81,14 +82,18 @@ internal sealed unsafe class PlayerUtilityModule : IDisposable
                 return;
             if (settings.AutoTankStanceOnDutyEntry && inDuty && TryActivateStance(player, manager, now))
                 return;
-            if (settings.AutoSprint && now >= nextSprint && !manager->ActionQueued && manager->AnimationLock <= 0 &&
-                (!settings.AutoSprintOnlyWhenSheathed || !((Character*)player.Address)->IsWeaponDrawn) &&
-                manager->GetActionStatus(ActionType.GeneralAction, SprintGeneralAction, NoTarget) == 0)
-            {
-                nextSprint = now + 1_000;
-                if (manager->UseAction(ActionType.GeneralAction, SprintGeneralAction, NoTarget))
-                    log.Debug("[盾姿与冲刺] 已提交冲刺。");
-            }
+            if (!settings.AutoSprint || now < nextSprint || manager->ActionQueued || manager->AnimationLock > 0)
+                return;
+
+            var map = AgentMap.Instance();
+            if (map == null || !CanAutoSprint(condition[ConditionFlag.InCombat], map->IsPlayerMoving,
+                    settings.AutoSprintOnlyWhenSheathed, ((Character*)player.Address)->IsWeaponDrawn) ||
+                manager->GetActionStatus(ActionType.GeneralAction, SprintGeneralAction, NoTarget) != 0)
+                return;
+
+            nextSprint = now + 1_000;
+            if (manager->UseAction(ActionType.GeneralAction, SprintGeneralAction, NoTarget))
+                log.Debug("[盾姿与冲刺] 已提交冲刺。");
         }
         catch (Exception error)
         {
@@ -99,6 +104,9 @@ internal sealed unsafe class PlayerUtilityModule : IDisposable
             }
         }
     }
+
+    private static bool CanAutoSprint(bool inCombat, bool moving, bool sheathedOnly, bool weaponDrawn) =>
+        !inCombat && moving && (!sheathedOnly || !weaponDrawn);
 
     private bool TryActivateStance(IPlayerCharacter player, ActionManager* manager, long now)
     {

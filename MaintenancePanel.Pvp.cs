@@ -16,7 +16,7 @@ internal static partial class MaintenancePanel
     private static string? pvpTargetingError, pvpPreferSelectedError, pvpPracticeError;
     private static string? pvpFocusFireError, pvpBurstGuardError;
     private static string? pvpSheathedError, pvpMachinistError, pvpSprintError, pvpElixirError;
-    private static string? pvpIconError;
+    private static string? pvpIconError, pvpSealRockIconError;
     private static string? pvpSummonerLimitError, pvpSummonerCometError;
     private static string? pvpPaladinLimitError, pvpWarriorLimitError, pvpWarriorFrontlinePullError;
     private static long pvpMacroCopiedUntil;
@@ -212,6 +212,9 @@ internal static partial class MaintenancePanel
         var shown = pvpPreviewJob == 0 ? current : pvpPreviewJob;
         DrawPvpJobOptions(preferences, shown, false, monk);
         ToolboxUi.Section("全职业通用");
+        DrawCombatOption(preferences, null, ToolboxHelp.PvpSealRockStableIcon,
+            "稳定尘封秘岩单体键图标", static c => c.PvpSealRockStableIcon,
+            static (c, value) => c.PvpSealRockStableIcon = value, ref pvpSealRockIconError);
         DrawPvpAbilities(preferences);
         ImGui.TextWrapped("职能技按纷争前线或烈羽争锋中实际装备的技能施放。工具箱不会更换你的选择。");
         ImGui.Spacing();

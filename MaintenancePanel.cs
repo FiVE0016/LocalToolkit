@@ -9,6 +9,8 @@ internal static partial class MaintenancePanel
     private static string? gaugeSaveError;
     private static string? panelSaveError;
     private static string? aoeSaveError;
+    private static string? developerNoticeSaveError;
+    private static string? gearsetSaveError;
 
     internal static void DrawCombat(TargetPriorityModule? targetPriority, SheathedAutomationModule? sheathedAutomation,
         IncomingAutoTargetModule incomingAutoTarget, MovementCastModule? movementCast, WrathTankTargetAdapter? wrathTankTarget,
@@ -89,6 +91,14 @@ internal static partial class MaintenancePanel
                 if (ToolboxUi.Toggle("启用手动目标优先", ref enabled))
                     targetPriority.SetEnabled(enabled);
                 ToolboxHelp.Inline(ToolboxHelp.TargetPriority);
+                var support = targetPriority.PartySupportPriority;
+                ImGui.BeginDisabled(!enabled);
+                if (ToolboxUi.Toggle("选中队友时优先支援并继续攻击", ref support))
+                    targetPriority.SetPartySupportPriority(support);
+                ImGui.EndDisabled();
+                ToolboxHelp.Inline(ToolboxHelp.PartySupport);
+                if (enabled && support)
+                    ImGui.TextWrapped("治疗职业按循环设置优先治疗。其他职业会主动给队友使用单体增益和减伤，可能消耗自己的防御资源。");
                 var unlockOnDeath = targetPriority.UnlockOnTargetDeath;
                 if (ToolboxUi.Toggle("目标死亡后自动解除锁定", ref unlockOnDeath))
                     targetPriority.SetUnlockOnTargetDeath(unlockOnDeath);
@@ -139,7 +149,7 @@ internal static partial class MaintenancePanel
                 playerUtility.SetAutoTankStance(enterDuty);
             ToolboxHelp.Inline(ToolboxHelp.TankStance);
             var sprint = playerUtility.AutoSprint;
-            if (ToolboxUi.Toggle("PvE 冲刺可用时自动使用", ref sprint))
+            if (ToolboxUi.Toggle("PvE 非战斗时移动自动冲刺", ref sprint))
                 playerUtility.SetAutoSprint(sprint);
             ToolboxHelp.Inline(ToolboxHelp.Sprint);
             var sheathedOnly = playerUtility.SprintOnlyWhenSheathed;
@@ -242,6 +252,7 @@ internal static partial class MaintenancePanel
         var config = cliffs.Preferences.Current;
         var enabled = config.CliffGuard;
         var outsideCombat = config.CliffGuardOutOfCombat;
+        var probe = config.CliffGuardProbe;
         var manual = config.CliffGuardManual;
         var dash = config.CliffGuardDash;
         var changed = ToolboxUi.Toggle("启用悬崖保护", ref enabled);
@@ -250,6 +261,8 @@ internal static partial class MaintenancePanel
         ImGui.BeginDisabled(!enabled);
         changed |= ToolboxUi.Toggle("非战斗时也生效", ref outsideCombat);
         ToolboxHelp.Inline(ToolboxHelp.CliffGuardOutOfCombat);
+        changed |= ToolboxUi.Toggle("探测前方地面和位移落点", ref probe);
+        ToolboxHelp.Inline(ToolboxHelp.CliffGuardProbe);
         changed |= ToolboxUi.Toggle("同时拦截手动移动", ref manual);
         ToolboxHelp.Inline(ToolboxHelp.CliffGuardManual);
         changed |= ToolboxUi.Toggle("拦截危险位移技能", ref dash);
@@ -271,6 +284,7 @@ internal static partial class MaintenancePanel
                 {
                     next.CliffGuard = enabled;
                     next.CliffGuardOutOfCombat = outsideCombat;
+                    next.CliffGuardProbe = probe;
                     next.CliffGuardManual = manual;
                     next.CliffGuardDash = dash;
                     if (direction == DashDirection.Game) next.CliffDashDirections.Remove(selectedDash);
@@ -280,7 +294,7 @@ internal static partial class MaintenancePanel
             }
             catch (Exception error) { cliffSaveError = $"保存失败，仍沿用原设置。{DiagnosticPrivacy.Error(error)}"; }
         }
-        ImGui.TextWrapped("检查已适配的平台边界和神龙梦幻歼灭战下层的已碎地板。玛哈奥兹玛主场地在开战前也会检查圆环和三座平台。其他破洞、缩圈和强制击退仍需自行避让。");
+        ImGui.TextWrapped("已登记的场地按边界拦截。其他讨伐战和大型任务可通过地面探测识别悬空处。强制击退、场外有地面的致死区域仍需自行避让。");
         ImGui.TextWrapped(cliffs.Status);
         if (enabled && cliffs.FloorStatus is { } floor) ImGui.TextWrapped(floor);
         if (enabled && dash) ImGui.TextWrapped(cliffs.DashStatus);
@@ -344,8 +358,27 @@ internal static partial class MaintenancePanel
     }
 
     internal static void DrawItems(AutoPotionModule? autoPotion, GlamourOutfitModule? glamourOutfits,
-        CabinetAutoStore? cabinetAutoStore)
+        CabinetAutoStore? cabinetAutoStore, ToolboxPreferences preferences, AutoGearsetModule? autoGearset)
     {
+        if (ToolboxUi.Header("套装更新"))
+        {
+            var enabled = preferences.Current.AutoBestGearset;
+            if (ToolboxUi.Toggle("切换套装后自动装备最强装备并更新套装", ref enabled))
+            {
+                try
+                {
+                    preferences.Update(next => next.AutoBestGearset = enabled);
+                    gearsetSaveError = null;
+                }
+                catch (Exception error) { gearsetSaveError = $"设置保存失败。{DiagnosticPrivacy.Error(error)}"; }
+            }
+            ToolboxHelp.Inline(MaintenanceHelpTopics.BestGearset);
+            ImGui.TextWrapped("只从身上和兵装库选装备。换装成功后，会覆盖当前套装登记的装备。");
+            if (gearsetSaveError != null) ImGui.TextWrapped(gearsetSaveError);
+            if (autoGearset == null) ImGui.TextWrapped("套装更新未加载，请查看卫月日志。");
+            else if (enabled) ImGui.TextWrapped(autoGearset.Status);
+        }
+
         if (ToolboxUi.Header("自动喝药"))
         {
             if (autoPotion is { Available: true })
@@ -358,7 +391,13 @@ internal static partial class MaintenancePanel
                 if (ToolboxUi.Toggle("仅限副本内自动喝药", ref dutyOnly))
                     autoPotion.SetDutyOnly(dutyOnly);
                 ToolboxHelp.Inline(MaintenanceHelpTopics.PotionDutyOnly);
-                ImGui.TextWrapped($"缺少的 HP 达到单瓶预计回复量的 {AutoPotionPlanner.MinimumUsefulPercent}% 才考虑这瓶药。优先选能回满且溢出最少的药，否则选回复量最大的药。脱战后也可能使用。");
+                var combatOnly = autoPotion.CombatOnly;
+                if (ToolboxUi.Toggle("仅在战斗中自动喝药", ref combatOnly))
+                    autoPotion.SetCombatOnly(combatOnly);
+                ToolboxHelp.Inline(MaintenanceHelpTopics.PotionCombatOnly);
+                if (enabled && combatOnly && dutyOnly)
+                    ImGui.TextWrapped("只在副本战斗中自动喝药，开战前和脱战后保留恢复药。");
+                ImGui.TextWrapped($"缺少的 HP 达到单瓶预计回复量的 {AutoPotionPlanner.MinimumUsefulPercent}% 才考虑这瓶药。优先选能回满且溢出最少的药，否则选回复量最大的药。");
             }
             else
             {
@@ -410,7 +449,8 @@ internal static partial class MaintenancePanel
     }
 
     internal static void DrawMaintenance(RetryModule? retry, IconFixModule? icons, SquadronHide? squadron,
-        InstallerIconRepair installerIcons, IdleKeepAlive? idle, SessionShortcuts? session, DailyStartup daily)
+        InstallerIconRepair installerIcons, IdleKeepAlive? idle, SessionShortcuts? session, DailyStartup daily,
+        DeveloperModeNotice? developerModeNotice)
     {
         if (ToolboxUi.Header("Daily Routines 兼容", daily.Maintenance
                 ? ImGuiTreeNodeFlags.DefaultOpen : ImGuiTreeNodeFlags.None))
@@ -446,6 +486,11 @@ internal static partial class MaintenancePanel
             }
             else
                 ImGui.TextWrapped("启动与退出功能未加载，请查看卫月日志。");
+            DrawCombatOption(developerModeNotice?.Preferences,
+                "仅隐藏聊天栏里的「启用了开发者模式」通知。开发者模式仍然开启，其他提示照常显示。",
+                MaintenanceHelpTopics.DeveloperModeNotice, "隐藏开发者模式提示",
+                static c => c.HideDeveloperModeNotice, static (c, v) => c.HideDeveloperModeNotice = v,
+                ref developerNoticeSaveError);
         }
 
         if (idle != null && ToolboxUi.Header("防挂机登出"))

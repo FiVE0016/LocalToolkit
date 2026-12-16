@@ -47,6 +47,7 @@ var jobs = game.Excel.GetSheet<ClassJob>().Where(job => job.PvPActionSortRow != 
 var menus = game.Excel.GetSubrowSheet<PvPActionSort>();
 var pvp = actions.Where(row => row.IsPvP).ToArray();
 var checks = 0;
+PartySupportDataTests.Run(kit, actions, statuses, Check);
 void Check(bool ok, string label)
 {
     if (!ok) throw new InvalidOperationException("FAIL " + label);
@@ -55,6 +56,16 @@ void Check(bool ok, string label)
 
 Check(jobs.Length >= 21, "missing PvP jobs");
 HotbarIconTests.Run(kit, Check);
+var needsSync = kit.GetType("LocalToolkit.PvpWrathMode", true)!.GetMethod("ShouldRefresh", Static)!
+    .CreateDelegate<Func<bool?, bool, uint, uint, int, bool>>();
+Check(needsSync(false, true, 31, 31, 2) && needsSync(true, false, 31, 31, 0) &&
+    needsSync(null, true, 0, 31, 0) && needsSync(true, true, 31, 21, 0) &&
+    !needsSync(true, true, 31, 31, 0) && !needsSync(null, false, 0, 31, 0) &&
+    needsSync(true, true, 21, 21, 1), "job, entry, exit, hot reload, steady state and stale cache repair");
+Check(actions.GetRow(2866) is { IsPvP: false, Icon: 3001, ClassJob.RowId: 31 } &&
+    !pvp.Any(a => a.Icon == 3001) && actions.GetRow(29402) is { IsPvP: true, Icon: 9630, ClassJob.RowId: 31 } &&
+    actions.GetRow(16498) is { IsPvP: false, Icon: 3043 } && actions.GetRow(29405) is { IsPvP: true, Icon: 9394 },
+    "CN Split Shot, Blast Charge and the two Drills use action row flags, never pixel similarity");
 foreach (var id in new uint[] { 29402, 41468, 29405, 29407, 29415, 29074, 29075, 29076 })
     Check(focusAction(actions.GetRow(id)), $"PvP single target focus {id}");
 foreach (var id in new uint[] { 0, 7481, 29054, 29711, 29080, 29736, 41433, 41469, 29406, 29084 })
@@ -98,6 +109,8 @@ foreach (var id in new uint[] { 2996, 2997, 3125, 4385 }) StatusRow(id, "极速�
 StatusRow(Constant("SpeedStarBuff"), "速度之星", 1);
 Check(actions.GetRow(Constant("SpeedStar")).Name.ExtractText() == "速度之星", "role haste");
 var zones = game.Excel.GetSheet<Lumina.Excel.Sheets.TerritoryType>();
+var iconMap = (uint)kit.GetType("LocalToolkit.PvpIconFilter", true)!.GetField("SealRock", Static)!.GetRawConstantValue()!;
+Check(zones.GetRow(iconMap).PlaceName.Value.Name.ExtractText() == "尘封秘岩", "Seal Rock icon scope in CN");
 foreach (var id in new uint[] { 376, 431, 554, 729, 791, 888, 1273, 1313 })
     Check(zones.GetRow(id) is { IsPvpZone: true, TerritoryIntendedUse.RowId: 18 or 39 }, $"large-scale PvP {id}");
 Check(zones.GetRow(1116).TerritoryIntendedUse.RowId is not (18 or 39), "exclude Clockwork Castletown");

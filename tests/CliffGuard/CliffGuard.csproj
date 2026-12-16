@@ -6,6 +6,7 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../../CliffGround.cs" Link="CliffGround.cs" />
     <Compile Include="../../CliffArenas.cs" Link="CliffArenas.cs" />
     <Compile Include="../../ShinryuFloor.cs" Link="ShinryuFloor.cs" />
     <Compile Include="../../OzmaFloor.cs" Link="OzmaFloor.cs" />

@@ -39,6 +39,13 @@ internal static class MatchTests
             !rotation.RotationText().Contains("123456789") && !rotation.RotationText().Contains("987654321") &&
             rotation.RotationText().Contains("图标变化 8，过滤 5"),
             "rotation checks identify causes without actor IDs");
+        rotation.PvePresets = 2;
+        rotation.PveAdjustments = 3;
+        rotation.PveInputs = 4;
+        rotation.PveRecovered = 5;
+        rotation.InvalidPlans = 6;
+        check(rotation.RotationText().Contains("PvE 推荐 2、变换 3、拦截外部输入 4、选技恢复 5、拦截无效自动方案 6"),
+            "recommendations, corrections, requests and rejected plans are separate from combat results");
         check(PvpMatchDiagnostics.Selection(0, true) == RotationCheck.Obstructed &&
             PvpMatchDiagnostics.Selection(565, true) == RotationCheck.Obstructed &&
             PvpMatchDiagnostics.Selection(0, false, true, true) == RotationCheck.Immune &&

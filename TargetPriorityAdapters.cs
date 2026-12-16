@@ -22,8 +22,8 @@ internal sealed class TargetPriorityAdapters : IDisposable
 
     private SelectionLease? lease;
     private SelectionContract? contract;
-    private bool leasedLocked;
-    private bool? requestedLocked;
+    private (bool ManualDps, bool ManualHealer) leasedMode;
+    private (bool ManualDps, bool ManualHealer)? requestedMode;
     private bool rebindAfterDisconnect;
     private bool revokedByUser;
     private long checkAfter;
@@ -42,9 +42,13 @@ internal sealed class TargetPriorityAdapters : IDisposable
         release = pluginInterface.GetIpcSubscriber<Guid, object>("WrathCombo.ReleaseControl");
     }
 
+    // For party support the game target stays on the ally. Wrath selects enemies independently.
+    private static (bool ManualDps, bool ManualHealer) SelectionMode(ulong lockedId, bool partySupport) =>
+        (lockedId != 0 && !partySupport, lockedId != 0);
+
     // Call on the game framework thread. Release our old lease on mode changes so the current
     // user settings and any compatible selections held by other leases can be read again.
-    internal string? Apply(ulong lockedId)
+    internal string? Apply(ulong lockedId, bool partySupport = false)
     {
         if (lease is { State: not LeaseState.Active } cancelled)
         {
@@ -53,11 +57,11 @@ internal sealed class TargetPriorityAdapters : IDisposable
             checkAfter = 0;
         }
 
-        var locked = lockedId != 0;
+        var mode = SelectionMode(lockedId, partySupport);
         var now = Environment.TickCount64;
-        if (requestedLocked == locked && now < checkAfter)
+        if (requestedMode == mode && now < checkAfter)
             return issue;
-        requestedLocked = locked;
+        requestedMode = mode;
         checkAfter = now + 1_500;
 
         try
@@ -102,11 +106,11 @@ internal sealed class TargetPriorityAdapters : IDisposable
                 catch (Exception error) { return Report("WrathCombo 选敌选项不兼容，已暂停租约。", error); }
             }
             var options = contract;
-            if (lease is null || leasedLocked != locked || rebindAfterDisconnect)
+            if (lease is null || leasedMode != mode || rebindAfterDisconnect)
             {
                 ReleaseLease();
                 rebindAfterDisconnect = false;
-                if (!TryApplyLease(options, locked, out var failure))
+                if (!TryApplyLease(options, mode, out var failure))
                     return Report(failure);
             }
 
@@ -118,9 +122,8 @@ internal sealed class TargetPriorityAdapters : IDisposable
                 return Report("无法确认 WrathCombo 已关闭硬目标写入，请检查其他协调设置。");
             }
 
-            var modeMatches = locked
-                ? dpsMode == options.ManualDps && healerMode == options.ManualHealer
-                : options.AutomaticDps.Contains(dpsMode) && options.AutomaticHealer.Contains(healerMode);
+            var modeMatches = (mode.ManualDps ? dpsMode == options.ManualDps : options.AutomaticDps.Contains(dpsMode)) &&
+                (mode.ManualHealer ? healerMode == options.ManualHealer : options.AutomaticHealer.Contains(healerMode));
             return Report(modeMatches ? null : "WrathCombo 的选敌模式已被其他设置覆盖。");
         }
         catch (Exception ex)
@@ -132,7 +135,7 @@ internal sealed class TargetPriorityAdapters : IDisposable
     private bool IsCurrent(SelectionContract options) =>
         pluginInterface.GetPlugin(options.Plugin) is { InternalName: "WrathCombo", IsLoaded: true };
 
-    private bool TryApplyLease(SelectionContract options, bool locked, out string failure)
+    private bool TryApplyLease(SelectionContract options, (bool ManualDps, bool ManualHealer) mode, out string failure)
     {
         failure = "无法读取 WrathCombo 的现有选敌模式。";
         if (!Read(options.DpsMode, out var dpsMode) || !Read(options.HealerMode, out var healerMode) ||
@@ -157,19 +160,14 @@ internal sealed class TargetPriorityAdapters : IDisposable
                 !Set(current, options.HealerHard, false, out failure))
                 return false;
 
-            if (locked)
-            {
-                if (!Set(current, options.DpsMode, options.ManualDps, out failure) ||
-                    !Set(current, options.HealerMode, options.ManualHealer, out failure))
-                    return false;
-            }
-            else if ((!options.AutomaticDps.Contains(dpsMode) && !Set(current, options.DpsMode, options.Nearest, out failure)) ||
-                (!options.AutomaticHealer.Contains(healerMode) && !Set(current, options.HealerMode, options.LowestHealth, out failure)))
-            {
+            if ((mode.ManualDps || !options.AutomaticDps.Contains(dpsMode)) &&
+                !Set(current, options.DpsMode, mode.ManualDps ? options.ManualDps : options.Nearest, out failure))
                 return false;
-            }
+            if ((mode.ManualHealer || !options.AutomaticHealer.Contains(healerMode)) &&
+                !Set(current, options.HealerMode, mode.ManualHealer ? options.ManualHealer : options.LowestHealth, out failure))
+                return false;
 
-            leasedLocked = locked;
+            leasedMode = mode;
             complete = true;
             return true;
         }
@@ -234,7 +232,7 @@ internal sealed class TargetPriorityAdapters : IDisposable
     {
         ReleaseLease();
         contract = null;
-        requestedLocked = null;
+        requestedMode = null;
         rebindAfterDisconnect = false;
         revokedByUser = false;
         checkAfter = 0;

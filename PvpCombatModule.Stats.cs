@@ -190,6 +190,7 @@ internal sealed unsafe partial class PvpCombatModule
 
     private void OnZone(uint _)
     {
+        wrathMode.ZoneChanged();
         icon.Clear();
         iconReady = false;
         nextIconProbe = 0;

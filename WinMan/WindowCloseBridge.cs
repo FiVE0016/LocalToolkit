@@ -5,7 +5,7 @@ using Dalamud.Plugin.Services;
 
 namespace LocalToolkit.WinMan;
 
-internal sealed unsafe class WindowCloseBridge(IGameInteropProvider interop, IPluginLog log) : IDisposable
+internal sealed unsafe partial class WindowCloseBridge(IGameInteropProvider interop, IPluginLog log, Func<byte, byte> filterMouse) : IDisposable
 {
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     private delegate byte BeginWindow(byte* name, bool* open, ImGuiWindowFlags flags);
@@ -35,6 +35,7 @@ internal sealed unsafe class WindowCloseBridge(IGameInteropProvider interop, IPl
             renderThread = Environment.CurrentManagedThreadId;
             begin = interop.HookFromAddress<BeginWindow>(address, OnBegin);
             begin.Enable();
+            InitializeMouse(library);
         }
         catch (Exception error)
         {
@@ -84,6 +85,7 @@ internal sealed unsafe class WindowCloseBridge(IGameInteropProvider interop, IPl
         if (disposed) return;
         disposed = true;
         pending = null;
+        DisposeMouse();
         begin?.Dispose();
     }
 

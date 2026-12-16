@@ -21,8 +21,24 @@ internal static unsafe partial class Program
             return links.Single(link => ReferenceEquals(Read(link, "Topic"), topic));
         }
         string Title(object link) => (string)Read(Read(link, "Topic")!, "Title")!;
+        var gearset = Link("BestGearset", "MaintenanceHelpTopics");
+        Check(Read(gearset, "Page")!.ToString() == "Items" &&
+            (string?)Read(gearset, "Header") == "套装更新" && Title(gearset).Contains("最强装备"),
+            "gearset search and favorites open the gearset panel");
+        var potion = Link("PotionCombatOnly", "MaintenanceHelpTopics");
+        Check(Read(potion, "Page")!.ToString() == "Items" &&
+            (string?)Read(potion, "Header") == "自动喝药" && Title(potion) == "仅在战斗中自动喝药",
+            "combat-only potion search and favorite open the potion panel");
+        var notice = Link("DeveloperModeNotice", "MaintenanceHelpTopics");
+        Check(Read(notice, "Page")!.ToString() == "Maintenance" &&
+            (string?)Read(notice, "Header") == "启动与退出" && Title(notice) == "隐藏开发者模式提示",
+            "developer notice search and favorite open the startup panel");
         var stats = Link("PvpStats");
         var combat = Link("SheathedAutomation");
+        var support = Link("PartySupport");
+        Check(Read(support, "Page")!.ToString() == "Combat" &&
+            (string?)Read(support, "Header") == "手动目标优先" && Title(support) == "选中队友时优先支援并继续攻击",
+            "party support search and favorites lead to manual target priority");
         var type = kit.GetType("LocalToolkit.Configuration", true)!;
         var original = Activator.CreateInstance(type)!;
         HashSet<string> Favorites(object c) => (HashSet<string>)Read(c, "FavoriteTools")!;
@@ -149,6 +165,9 @@ internal static unsafe partial class Program
             Navigate(Link("Ordering", "WindowHelpTopics"));
             Check(Read(settings, "page")?.ToString() == "Windows" && Read(settings, "windowTab") is 2 &&
                 Read(settings, "favorites") is false, "navigation leaves favorites and selects the ordering tab");
+            Navigate(Link("CornerButtonHoverOnly", "WindowHelpTopics"));
+            Check(Read(settings, "page")?.ToString() == "Windows" && Read(settings, "windowTab") is 1,
+                "hover-only triangle search result opens behavior settings");
             Navigate(Link("ConfirmGroupClose", "WindowHelpTopics"));
             Check(Read(settings, "windowTab") is 1, "behavior settings open the correct window tab");
             Check(themed && context.StyleVarStack.Size == 0 && context.ColorStack.Size == 0,

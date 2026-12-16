@@ -65,6 +65,10 @@ foreach (var file in paths.Skip(1))
             break;
         case "WrathCombo":
             const string controller = "WrathCombo.AutoRotation.AutoRotationController";
+            Probe("WrathCombo.Services.IPC.Search", "UpdateActiveJobPresets/0");
+            Probe("WrathCombo.Window.Functions.Presets", "get_GetJobAutorots/0");
+            Probe("WrathCombo.Core.ActionReplacer", "UpdateFilteredCombos/0", "GetAdjustedActionDetour/2");
+            Probe(controller + "+AutoRotationHelper", "InvokeCombo/4");
             Probe("WrathCombo.Core.Configuration", "get_CustomIntValues/0");
             Probe("WrathCombo.Combos.PvP.MNKPvP+MNKPvP_Burst", "Invoke/1/System.UInt32");
             Probe("WrathCombo.Native.CustomActionHelper", "OneButtonRotationChecker/3", "GetActionId/1", "CustomActionEnabled/1");

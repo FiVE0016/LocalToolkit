@@ -63,11 +63,22 @@ internal sealed partial class WrathTankTargetAdapter
     private static bool ShouldPauseWrathCombat()
     {
         var adapter = Volatile.Read(ref active);
-        if (adapter?.InvincibleEnabled != true || adapter.wrath is not { } binding)
+        if (adapter == null || adapter.disposed || !adapter.framework.IsInFrameworkUpdateThread)
             return false;
 
         try
         {
+            // An invincible enemy must not suppress friendly actions. Hostile casts
+            // still pass through the final invulnerability check.
+            if (adapter.preferences.Current.PartySupportPriority && adapter.PartySupport is { } support &&
+                support.Active(adapter.targets?.Target?.GameObjectId ?? 0))
+            {
+                adapter.nextInvincibleCheck = 0;
+                adapter.ReportInvinciblePause(ref adapter.wrathPausedForInvincibility, "WrathCombo", null);
+                return support.TryBuff();
+            }
+            if (!adapter.InvincibleEnabled || adapter.wrath is not { } binding)
+                return false;
             if (!adapter.MayAssistCombat())
                 return adapter.ReportInvinciblePause(ref adapter.wrathPausedForInvincibility, "WrathCombo", null);
 

@@ -20,7 +20,7 @@ internal sealed class MovementCastModule : IDisposable
     internal MovementCastModule(IDalamudPluginInterface pi, ToolboxPreferences preferences, IGameInteropProvider interop,
         IFramework framework, IClientState client, ICondition condition, IObjectTable objects, ICommandManager commands,
         IChatGui chat, IPluginLog log, ITargetManager targets, IDataManager data, CliffGuardModule? cliffGuard = null,
-        PvpCombatModule? pvp = null)
+        PvpCombatModule? pvp = null, PartySupport? partySupport = null)
     {
         this.pi = pi;
         this.preferences = preferences;
@@ -28,7 +28,7 @@ internal sealed class MovementCastModule : IDisposable
         this.log = log;
         this.pvp = pvp;
         createCoordinator = () => new(pi, interop, framework, client, condition, objects, commands, chat, log, targets, data,
-            () => Enabled, SetEnabled, cliffGuard, pvp);
+            () => Enabled, SetEnabled, cliffGuard, pvp, partySupport);
         framework.Update += Update;
     }
 

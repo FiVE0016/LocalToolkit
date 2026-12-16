@@ -37,6 +37,7 @@ internal sealed class PvpWrathResolver
     }
 
     internal bool Ready => replacing() && singleTargetEnabled() && filtered.GetValue(null) != null;
+    internal Func<uint, bool> IsPve { set => recommendation.IsPve = value; }
     internal uint Recommend(IBattleChara enemy) => recommendation.For(enemy);
     internal uint Recommend(IBattleChara enemy, out PvpRecommendationIssue issue) => recommendation.For(enemy, out issue);
 

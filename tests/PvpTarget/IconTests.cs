@@ -38,5 +38,43 @@ internal static class IconTests
         filter.Forget();
         check(Show(410, Drill, 2, 1) == 2 && filter.Changes == changes && filter.Suppressed == 2,
             "module loss forgets live slots but retains counters");
+        check(Show(420, Basic, 1) == 1 && Show(440, 43251, 6) == 1 && Show(460, Basic, 1) == 1,
+            "MCH Eagle Eye Shot no longer bypasses icon stability");
+        check(!PvpMachinistPolicy.PlayerSkill(43251), "role icon does not expand automatic attack eligibility");
+
+        foreach (var job in Enumerable.Range(1, 50).Select(i => (uint)i))
+        {
+            check(PvpIconFilter.Enabled(431, job, true, true) == (BasicAttack(job) != 0),
+                $"Seal Rock jobs {job}");
+            check(!PvpIconFilter.Enabled(431, job, false, true) &&
+                PvpIconFilter.Enabled(888, job, true, true) == (job == Job) &&
+                !PvpIconFilter.Enabled(0, job, true, true), $"job and map scope {job}");
+        }
+        check(!PvpIconFilter.Enabled(431, Job, true, false) && PvpIconFilter.Enabled(431, 21, true, false),
+            "MCH opt-out does not change WAR");
+
+        var rock = new PvpIconFilter(1);
+        uint Render(long now, uint action, uint icon) =>
+            rock.Update(0, now, true, SingleTarget, true, action, icon, pin: 1, fresh: true);
+        check(Render(0, Basic, 1) == 1 && Render(30, 43251, 2) == 1 &&
+            Render(60, SingleTarget, 9) == 1 && Render(80, Basic, 1) == 1,
+            "role and unresolved ST transient cannot flash through");
+        for (var i = 0; i < 16; ++i)
+        {
+            var t = 300 + i * 350;
+            var (skill, image) = i % 2 == 0 ? (Drill, 2u) : (Wildfire, 3u);
+            check(Render(t, skill, image) == 1 && Render(t + 349, skill, image) == 1,
+                $"suppress alternating icons slower than the old debounce {i}");
+        }
+        check(Render(6449, Wildfire, 3) == 1 && Render(6450, Wildfire, 3) == 1 &&
+            Render(9000, Drill, 2) == 1 && Render(12000, Drill, 2) == 1,
+            "slow recommendation changes cannot bypass a fixed icon");
+        check(Render(12100, 1_000_004, 7) == 1 && Render(12200, Drill, 2) == 1 &&
+            Render(12300, 0, 0) == 1 && Render(12400, SingleTarget, uint.MaxValue) == 1,
+            "pause, empty, unresolved frames preserve the command icon");
+        rock.Forget();
+        check(rock.Update(0, 12500, true, SingleTarget, true, 29075, 5, pin: 4) == 4 &&
+            rock.Update(0, 12510, false, SingleTarget, true, 29075, 4, pin: 4) == 5,
+            "new job icon and original on disable");
     }
 }

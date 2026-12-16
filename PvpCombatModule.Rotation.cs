@@ -17,6 +17,7 @@ internal sealed unsafe partial class PvpCombatModule
 {
     private Assembly? wrath;
     private PvpWrathResolver? resolver;
+    private readonly PvpWrathMode wrathMode = new();
     private long nextProbe;
 
     private static bool CanQueryActions() =>
@@ -44,6 +45,7 @@ internal sealed unsafe partial class PvpCombatModule
                 ?.GetValue(null);
             if (replacer == null) return false;
             resolver = PvpWrathResolver.Bind(loaded, replacer);
+            resolver.IsPve = IsPveAction;
             wrath = loaded;
         }
         return resolver?.Ready == true;
@@ -59,6 +61,9 @@ internal sealed unsafe partial class PvpCombatModule
     {
         if (disposed || sender.IsFrameworkUnloading) return;
         var now = Environment.TickCount64;
+        if (client.IsLoggedIn && client.TerritoryType != 0 && daily.Ready && !daily.Maintenance &&
+            !condition[ConditionFlag.BetweenAreas] && !condition[ConditionFlag.BetweenAreas51])
+            wrathMode.Update(pi, log, now, client.IsPvP, CurrentJob);
         UpdateIcon(now);
         if (pendingObservation == 0 && now < nextTick) return;
         try
@@ -282,6 +287,14 @@ internal sealed unsafe partial class PvpCombatModule
         {
             var enemyId = candidate.GameObjectId;
             var id = resolver!.Recommend(candidate, out var issue);
+            if (issue is PvpRecommendationIssue.PvePreset or PvpRecommendationIssue.PveAdjustment)
+            {
+                if (issue == PvpRecommendationIssue.PvePreset) ++diagnostics.PvePresets;
+                else ++diagnostics.PveAdjustments;
+                // Only a concrete, wrong-mode row qualifies. Busy, pause and
+                // unresolved results must never trigger a substitute attack.
+                return RecoverPvpAttack(manager, player, preferred, automatic, enemyId, out plan);
+            }
             if (id == 0 || actions.GetRowOrDefault(id) is not { IsPvP: true } row)
             {
                 if (automatic)
@@ -489,6 +502,11 @@ internal sealed unsafe partial class PvpCombatModule
 
     private void SubmitPlan(ActionManager* manager, Plan plan, ulong visible, long now)
     {
+        if (data.GetExcelSheet<Skill>().GetRowOrDefault(plan.Action) is not { IsPvP: true })
+        {
+            ++diagnostics.InvalidPlans;
+            return;
+        }
         submitting = true;
         try
         {

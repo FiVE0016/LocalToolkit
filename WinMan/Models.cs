@@ -20,6 +20,7 @@ public sealed class Configuration
     public bool SnapOnRelease { get; set; }
     public float SnapDistance { get; set; } = 10;
     public bool HideToCorner { get; set; }
+    public bool CornerButtonHoverOnly { get; set; }
     public ExpandButtonCorner ExpandCorner { get; set; } = ExpandButtonCorner.TopRight;
     public bool LogFrameStats { get; set; }
     public bool ConfirmGroupClose { get; set; }

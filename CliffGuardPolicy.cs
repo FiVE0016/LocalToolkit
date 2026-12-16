@@ -13,9 +13,9 @@ internal static class CliffGuardPolicy
 
     internal static bool WouldDashOut(CliffArena arena, uint action, Vector2 origin, float rotation,
         Vector2? target, Vector2? ground, Vector2? movement, DashDirection mode = DashDirection.Game,
-        float? cameraAzimuth = null) =>
+        float? cameraAzimuth = null, float y = 0, Func<Vector3, GroundSample>? sample = null) =>
         CliffDash.TryDestination(action, origin, rotation, target, ground, movement, out var end, mode, cameraAzimuth) &&
-        UnsafeLanding(arena, origin, end);
+        (UnsafeLanding(arena, origin, end) || sample != null && CliffGround.WouldDrop(origin, end, y, sample));
 
     internal static bool UnsafeLanding(CliffArena arena, Vector2 origin, Vector2 destination)
     {
@@ -40,17 +40,20 @@ internal static class CliffGuardPolicy
         return new(left * cos + forward * sin, forward * cos - left * sin);
     }
 
-    internal static bool WouldLeave(CliffArena arena, Vector2 position, Vector2 direction, float deltaSeconds)
+    internal static bool WouldLeave(CliffArena arena, Vector2 position, Vector2 direction, float deltaSeconds,
+        float y = 0, Func<Vector3, GroundSample>? sample = null)
     {
         var squared = direction.LengthSquared();
         if (!float.IsFinite(squared) || squared < 1e-6f || !float.IsFinite(deltaSeconds)) return false;
         var p = position - new Vector2(arena.X, arena.Z);
         var radius = arena.Size;
-        if (!float.IsFinite(p.X) || !float.IsFinite(p.Y) || !float.IsFinite(radius) || radius <= 0) return false;
+        if (!float.IsFinite(p.X) || !float.IsFinite(p.Y) || !float.IsFinite(radius)) return false;
         // Allow enough room for the next input update at sprint speed. Never turn a boundary
         // into a trap: there is no blocking on the far side of it, or while stepping inward.
         var ahead = Math.Clamp(0.20f + 8f * deltaSeconds, 0.35f, 0.95f);
         var step = direction * (ahead / MathF.Sqrt(squared));
+        if (sample != null && CliffGround.WouldDrop(position, position + step, y, sample, walking: true)) return true;
+        if (radius <= 0) return false; // Probe-only duty, no static boundary.
         if (arena.IsOzma) return OzmaFloor.Leaves(p, step);
         var next = p + step;
         if (arena.Circle)

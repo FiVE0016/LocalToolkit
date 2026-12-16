@@ -61,6 +61,7 @@ internal sealed class BossRotationTargetAdapter : IDisposable
     internal bool Ready => bound != null;
     internal MeleePositionalModule? Positionals { get; set; }
     internal AoePositionModule? AreaPosition { get; set; }
+    internal PartySupport? PartySupport { get; set; }
     internal bool TankInvulnerabilityReady => reserveTankInvulnerability != null && bound?.Invulnerability != null;
 
     internal string? Refresh()
@@ -280,29 +281,37 @@ internal sealed class BossRotationTargetAdapter : IDisposable
             var actors = binding.Actors.GetValue(binding.World.GetValue(__instance))!;
             var queue = binding.HintQueue.GetValue(hints)!;
             var previous = binding.ForcedTarget.GetValue(hints);
+            var partyTarget = locked != 0 && owner.PartySupport?.Active(locked) == true ? locked : 0;
             object? substitute = null;
-            if (locked != 0)
+            if (locked != 0 && partyTarget == 0)
             {
                 var target = binding.Find.Invoke(actors, [locked]);
                 if (binding.IsValidEnemy(target))
                     substitute = target;
             }
-            else if (manualPriority && previous == null && binding.Player.GetValue(__instance) is { } player &&
-                binding.InCombat.GetValue(player) is true &&
-                binding.TargetId.GetValue(player) is ulong targetId && targetId is 0 or GameDefaultTarget)
-            {
-                var candidate = binding.Resolve.Invoke(__instance, [binding.HighestPriority, binding.Nearest]);
-                if (binding.IsValidEnemy(candidate))
-                    substitute = candidate;
-            }
+            else if (manualPriority)
+                substitute = AutomaticTarget(binding, __instance, previous, partyTarget != 0);
 
-            __state = new RotationScope(owner, binding, rotation, actors, hints, queue, previous, substitute);
+            __state = new RotationScope(owner, binding, rotation, actors, hints, queue, previous, substitute, partyTarget);
             rotation = __state;
             if (substitute != null && !ReferenceEquals(previous, substitute))
                 binding.ForcedTarget.SetValue(hints, substitute);
         }
         catch (Exception error) { owner.Report(error); }
         return true;
+    }
+
+    // During this rotation tick the party member remains the game's target. Only BossMod's
+    // offensive recommendation needs the same temporary enemy as an empty selection.
+    private static object? AutomaticTarget(Bindings binding, object manager, object? previous, bool supporting)
+    {
+        if (previous != null && (!supporting || binding.IsValidEnemy(previous)))
+            return null;
+        if (binding.Player.GetValue(manager) is not { } player || binding.InCombat.GetValue(player) is not true ||
+            (!supporting && binding.TargetId.GetValue(player) is not (0UL or GameDefaultTarget)))
+            return null;
+        var candidate = binding.Resolve.Invoke(manager, [binding.HighestPriority, binding.Nearest]);
+        return binding.IsValidEnemy(candidate) ? candidate : null;
     }
 
     private static void EndRotation(RotationScope? __state)
@@ -335,21 +344,27 @@ internal sealed class BossRotationTargetAdapter : IDisposable
                 return true;
 
             var owner = scope.Owner;
-            var manuallyLocked = owner.active() && owner.lockedId() != 0;
+            var locked = owner.active() ? owner.lockedId() : 0;
+            var supporting = locked != 0 && locked == scope.PartyTarget;
+            var fixedTarget = locked != 0 && !supporting;
             var requested = __args[1] is { } target ? (ulong)binding.InstanceId.GetValue(target)! : GameDefaultTarget;
-            var routed = manuallyLocked ? owner.Route(actionId, requested, (Vector3)__args[7]) : requested;
+            var routed = locked != 0 ? owner.Route(actionId, requested, (Vector3)__args[7]) : requested;
+            if (supporting && routed == BlockedTarget)
+                return false;
             if (owner.combatAssistanceEnabled?.Invoke() == true &&
                 owner.routeAutomaticAttack is { } routeAttack)
             {
-                var observed = routed == BlockedTarget && manuallyLocked ? owner.lockedId() : routed;
+                var observed = routed == BlockedTarget && fixedTarget ? locked : routed;
                 var checkedTarget = routeAttack(actionId, observed,
-                    manuallyLocked ? [] : binding.PotentialTargetIds(scope.Hints, alternativesOnly: true));
+                    fixedTarget ? [] : binding.PotentialTargetIds(scope.Hints, alternativesOnly: true));
                 if (routed != BlockedTarget)
-                    routed = manuallyLocked && checkedTarget != routed ? BlockedTarget : checkedTarget;
+                    routed = fixedTarget && checkedTarget != routed ? BlockedTarget : checkedTarget;
             }
 
             if (routed == BlockedTarget)
                 return false;
+            if (supporting && routed == locked && owner.PartySupport?.Prioritize(actionId, routed) == true)
+                __args[2] = SupportPriority((float)__args[2], (float)__args[4]);
             if (routed == requested)
                 return true;
             if (binding.Find.Invoke(scope.Actors, [routed]) is not { } replacement)
@@ -363,6 +378,11 @@ internal sealed class BossRotationTargetAdapter : IDisposable
             return false;
         }
     }
+
+    // FinishActionGather discards any positive delay. Keep delayed/disabled proposals and
+    // higher priorities intact, including manual oGCDs (4001) and manual GCDs (4999).
+    private static float SupportPriority(float priority, float delay) =>
+        priority is >= 0f and < 4000f && delay <= 0f ? 4000f : priority;
 
     private bool RejectReservedProposal(Bindings binding, object action)
     {
@@ -432,8 +452,10 @@ internal sealed class BossRotationTargetAdapter : IDisposable
 
             var routeAttack = combatAssistance ? owner.routeAutomaticAttack : null;
             // BossMod already checked the requested target for this entry. Do not replace it here.
-            return (locked == 0 || owner.Route(actionId, __1, __2) == __1) &&
-                (routeAttack == null || routeAttack(actionId, __1, []) == __1);
+            if ((locked != 0 && owner.Route(actionId, __1, __2) != __1) ||
+                (routeAttack != null && routeAttack(actionId, __1, []) != __1))
+                return false;
+            return locked == 0 || owner.PartySupport?.BeforeBossAttack(actionId, __1) != true;
         }
         catch (Exception error)
         {
@@ -500,7 +522,7 @@ internal sealed class BossRotationTargetAdapter : IDisposable
     public void Dispose() => RemovePatches();
 
     private sealed record RotationScope(BossRotationTargetAdapter Owner, Bindings Binding, RotationScope? Previous,
-        object Actors, object Hints, object Queue, object? OriginalTarget, object? Substitute);
+        object Actors, object Hints, object Queue, object? OriginalTarget, object? Substitute, ulong PartyTarget);
 
     internal sealed record PotentialTargetBindings(FieldInfo List, FieldInfo Actor, PropertyInfo Priority)
     {

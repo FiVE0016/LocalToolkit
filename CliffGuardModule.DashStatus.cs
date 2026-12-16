@@ -87,7 +87,7 @@ internal sealed unsafe partial class CliffGuardModule
                 if (UsesCamera(mode)) azimuth ??= CameraAzimuth();
                 // Only query adjusted buttons for this job. Duty actions already
                 // have concrete IDs, and other jobs may have their own routing.
-                if (CliffGuardPolicy.WouldDashOut(arena, action, origin, rotation, null, null, null, mode, azimuth)
+                if (CliffGuardPolicy.WouldDashOut(arena, action, origin, rotation, null, null, null, mode, azimuth, position.Y, sample)
                     && (required == 0 || manager->GetAdjustedActionId(action) == action))
                     mask |= 1u << index;
             }

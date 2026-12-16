@@ -40,6 +40,7 @@ internal sealed class PvpMatchDiagnostics
     internal int Retargets { get; private set; }
     internal int Reranks, Rescued, FailedInputs, IconChanges, FilteredIcons, AlternateProbes, AutoPriority;
     internal int VirtualReturns;
+    internal int PvePresets, PveAdjustments, PveInputs, PveRecovered, InvalidPlans;
     internal bool IconSeen;
     internal int Count(RotationCheck reason) => waits[(int)reason];
 
@@ -87,7 +88,8 @@ internal sealed class PvpMatchDiagnostics
         var icons = !IconSeen ? "" : $"。单体键图标变化 {IconChanges}，过滤 {FilteredIcons}";
         return $"循环等待检查　{(items.Count == 0 ? "无" : string.Join("、", items))}{detail}" +
             Environment.NewLine + $"自动单体推荐 {Recommendations} 次，半秒内换技能 {Switches}、换目标 {Retargets}，" +
-            $"换技能探测找到目标 {AlternateProbes}、轮内改选 {Reranks}、恢复方案 {Rescued}。外部请求未受理 {FailedInputs}，连按让自动优先 {AutoPriority}，技能变换返回虚拟键 {VirtualReturns}{icons}";
+            $"换技能探测找到目标 {AlternateProbes}、轮内改选 {Reranks}、恢复方案 {Rescued}。外部请求未受理 {FailedInputs}，连按让自动优先 {AutoPriority}，技能变换返回虚拟键 {VirtualReturns}{icons}" +
+            Environment.NewLine + $"跨模式检查　PvE 推荐 {PvePresets}、变换 {PveAdjustments}、拦截外部输入 {PveInputs}、选技恢复 {PveRecovered}、拦截无效自动方案 {InvalidPlans}";
     }
     internal int Count(ElixirCheck reason) => checks[(int)reason];
 

@@ -12,6 +12,7 @@ public sealed class Configuration : IPluginConfiguration
     public bool AutoRetryRepositories { get; set; }
     public bool AutoFillPluginIcons { get; set; } = true;
     public bool ManualTargetPriority { get; set; }
+    public bool PartySupportPriority { get; set; }
     public bool ManualTargetSingleTargetOnly { get; set; }
     public bool UnlockOnTargetDeath { get; set; }
     public bool PauseAutomationWhenSheathed { get; set; } = true;
@@ -34,6 +35,7 @@ public sealed class Configuration : IPluginConfiguration
     public bool PvpWhileSheathed { get; set; }
     public bool PvpMachinistAllAttacks { get; set; }
     public bool PvpMachinistStableIcon { get; set; } = true;
+    public bool PvpSealRockStableIcon { get; set; } = true;
     public bool PvpSummonerLimit { get; set; } = true;
     public bool PvpSummonerComet { get; set; } = true;
     public bool PvpPaladinLimit { get; set; } = true;
@@ -54,6 +56,7 @@ public sealed class Configuration : IPluginConfiguration
     public bool CliffGuardOutOfCombat { get; set; }
     public bool CliffGuardManual { get; set; }
     public bool CliffGuardDash { get; set; }
+    public bool CliffGuardProbe { get; set; } = true;
     public Dictionary<uint, DashDirection> CliffDashDirections { get; set; } = [];
 
     internal DashDirection DirectionFor(uint action) =>
@@ -63,13 +66,16 @@ public sealed class Configuration : IPluginConfiguration
     public TwoEnemySingleTargetMode WrathTwoEnemySingleTarget { get; set; }
     public bool SkipInvincibleTargets { get; set; } = true;
     public bool ApproachBlockedTarget { get; set; }
+    public bool AutoBestGearset { get; set; }
     public bool AutoStoreGlamourOutfits { get; set; }
     public bool AutoStoreCabinetItems { get; set; }
     public bool AutoStoreModifiedCabinetItems { get; set; }
     public bool AutoUseHealingPotions { get; set; }
     public bool AutoUseHealingPotionsInDutyOnly { get; set; }
+    public bool AutoUseHealingPotionsInCombatOnly { get; set; }
     public bool PreventIdleLogout { get; set; }
     public bool SkipStartupScreens { get; set; } = true;
+    public bool HideDeveloperModeNotice { get; set; }
     public bool SkipExitCountdown { get; set; } = true;
     public bool BossModChinese { get; set; } = true;
     public bool DailyMaintenance { get; set; }

@@ -34,6 +34,7 @@ Check(CliffArena.For(1140) == new CliffArena(100, 100, 15, false), "Golbez");
 Check(CliffArena.For(1096) == new CliffArena(100, 100, 20, true), "Rubicante");
 Check(CliffArena.For(432) == null && CliffArena.For(694) == null, "breakable walls require phase data");
 DashDirectionTests.Run(Check);
+GroundTests.Run(Check);
 Check(CliffDash.CanPredict(94, false) && CliffDash.CanPredict(94, true), "check before queue and again at execution");
 Check(!CliffDash.CanPredict(2262, false) && CliffDash.CanPredict(2262, true), "ground reticle needs a final point");
 Check(CliffDash.CanPredict(7515, false) && CliffDash.CanPredict(7515, true), "recheck target backsteps");
@@ -105,7 +106,7 @@ for (uint zone = 1; zone < 10000; zone++)
     if (!a.Circle)
         Check(WouldLeave(a, c + new Vector2(a.Size - .1f, a.SizeZ - .1f), new(1, -1), speed), "crossing one edge at a corner");
 }
-Check(territories >= 36 && documented.Count == 0, "no duplicate or missing territory registrations");
+Check(territories >= 46 && documented.Count == 0, "no duplicate or missing territory registrations");
 
 // Shinryu's decks overlap in XZ. The current elevation chooses the floor, even during a transfer.
 const float frame = 1f / 60;
@@ -122,7 +123,10 @@ Check(ShinryuFloor.Resolve(730, new(8, 634, -60), east) == null, "climbing the t
 Check(ShinryuFloor.Resolve(730, new(16, 636, -30), east) == null, "tail above final deck");
 Check(ShinryuFloor.Resolve(730, new(2, 635, -8), east) == null, "on the back");
 Check(ShinryuFloor.Resolve(730, new(0, 620, -45), 0) == null, "gap between upper decks");
-foreach (var zone in new uint[] { 679, 730 })
+foreach (var point in new Vector3[] { new(0, -380, 0), new(0, 620, -80), new(1, 620, 0), new(0, 635, -45) })
+    Check(ShinryuFloor.Resolve(1372, point, east) == ShinryuFloor.Resolve(730, point, east), "Unreal shares extreme decks");
+Check(ShinryuFloor.Resolve(1372, new(0, -380, 0), east)?.BrokenTiles == east, "Unreal broken tile");
+foreach (var zone in new uint[] { 679, 730, 1372 })
 foreach (var y in new[] { -377f, 0f, 617f, float.NaN })
     Check(ShinryuFloor.Resolve(zone, new(0, y, 0), east) == null, "transfer or unknown height");
 Check(ShinryuFloor.SameDeck(620, 621) && ShinryuFloor.SameDeck(-380, -379), "small elevation change");

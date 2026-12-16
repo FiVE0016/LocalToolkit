@@ -24,6 +24,7 @@ internal sealed unsafe class ManualTargetGuard : IDisposable
     private readonly IObjectTable objects;
     private readonly IDataManager data;
     private readonly IPluginLog log;
+    private readonly PartySupport? partySupport;
     private readonly IDalamudPluginInterface pluginInterface;
     private volatile bool ready;
     private long nextWarning;
@@ -31,7 +32,7 @@ internal sealed unsafe class ManualTargetGuard : IDisposable
     private int redirected;
 
     internal ManualTargetGuard(IDalamudPluginInterface pi, IClientState client, IFramework framework,
-        ITargetManager targets, IObjectTable objects, IDataManager data, IPluginLog log)
+        ITargetManager targets, IObjectTable objects, IDataManager data, IPluginLog log, PartySupport? partySupport = null)
     {
         this.client = client;
         this.framework = framework;
@@ -39,6 +40,7 @@ internal sealed unsafe class ManualTargetGuard : IDisposable
         this.objects = objects;
         this.data = data;
         this.log = log;
+        this.partySupport = partySupport;
         pluginInterface = pi;
         targetMode = pi.GetIpcSubscriber<ulong>("LocalToolkit.ManualTargetPriority.GetActionTarget");
         automationPaused = pi.GetIpcSubscriber<bool>("LocalToolkit.SheathedAutomation.IsPaused");
@@ -130,6 +132,14 @@ internal sealed unsafe class ManualTargetGuard : IDisposable
         var row = data.GetExcelSheet<LuminaAction>()?.GetRowOrDefault(actionId);
         if (row is not { } action || !NeedsObject(action))
             return requested;
+
+        if (partySupport?.Active(lockId) == true)
+        {
+            var routed = partySupport.Route(action, requested, lockId);
+            if (routed == BlockedTarget) return Deny();
+            if (routed != requested) Interlocked.Increment(ref redirected);
+            return routed;
+        }
 
         var target = objects.SearchById(lockId);
         if (target is not { IsTargetable: true } || action.CanTargetHostile && target.IsDead ||

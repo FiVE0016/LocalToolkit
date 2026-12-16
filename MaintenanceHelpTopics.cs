@@ -14,12 +14,31 @@ internal static class MaintenanceHelpTopics
         Scope: "普通模式下，连续 2 秒未发现 Daily 就正常接入。若已登记但未加载，最多等待 45 秒。启动较慢时可提前开启安装与更新模式。",
         Commands: ["/windowfix"]);
 
+    internal static readonly HelpTopic BestGearset = new(
+        "切换套装后自动装备最强装备并更新套装",
+        "套装切换成功后，按当前职业检查身上和兵装库里的装备。确认换装完成后，更新刚切换的那一套。",
+        [
+            "在「道具与收纳 → 套装更新」开启。开启时不会立即换装，下次成功切换套装时才检查。",
+            "优先使用游戏的最强装备推荐。普通背包里的装备不参与。最强装备不保证符合特定配装、技能速度或魔晶石要求。",
+            "更新会覆盖该套装原来登记的装备。若同一职业保留了多套特定配装，切换前可关闭此项。",
+        ],
+        Scope: "战斗、切区或无法确认装备结果时不自动保存。");
+
     internal static readonly HelpTopic PotionDutyOnly = new(
         "仅限副本内自动喝药",
         "限制自动用药的地点，避免在野外或城镇消耗恢复药。",
         [
             "先开启「缺血时自动使用恢复药」，再勾选此项。只勾选地点限制不会开始用药。",
-            "依据游戏的副本状态判断。副本内脱战后仍可能喝药，施法、剧情和过图期间暂停。",
+            "若要等进本开战后再用药，同时勾选「仅在战斗中自动喝药」。",
+        ]);
+
+    internal static readonly HelpTopic PotionCombatOnly = new(
+        "仅在战斗中自动喝药",
+        "玩家进入战斗后才检查是否需要恢复药，脱战后暂停。",
+        [
+            "先开启「缺血时自动使用恢复药」。同时勾选「仅限副本内自动喝药」后，只在副本战斗中自动用药。",
+            "进本等人、脱战赶路时不会自动喝药。再次进入战斗后，仍按当前缺血量和药效选药。",
+            "不影响手动喝药或 PvP 自愈。",
         ]);
 
     internal static readonly HelpTopic CabinetModified = new(
@@ -85,9 +104,9 @@ internal static class MaintenanceHelpTopics
 
     internal static readonly HelpTopic Potions = new(
         "自动喝药",
-        "在背包中选择能有效恢复 HP 的药。默认关闭，启用后在战斗外也可能用药。",
+        "在背包中选择能有效恢复 HP 的药。默认关闭，可分别限制使用地点和战斗状态。",
         [
-            "在「道具与收纳 → 自动喝药」勾选开关。需要限制使用地点时，再勾选「仅限副本内自动喝药」。",
+            "在「道具与收纳 → 自动喝药」勾选开关。可同时勾选「仅限副本内自动喝药」和「仅在战斗中自动喝药」。",
             $"按每瓶药的预计回复量计算，至少利用 {AutoPotionPlanner.MinimumUsefulPercent}% 才会使用。例如预计回复 1000 HP 的药，要缺少至少 {10 * AutoPotionPlanner.MinimumUsefulPercent} HP 才会考虑。",
             "优先选能回满且溢出最少的药。都无法回满时选回复量最大的，回复量相同时优先普通品质。",
         ],
@@ -120,6 +139,15 @@ internal static class MaintenanceHelpTopics
             "启动时按住 Shift 可取消本次操作。工具箱仅在启动后的前 60 秒尝试操作。",
         ],
         Scope: "若由 Daily 等其他插件跳过开屏，请避免重复启用。");
+
+    internal static readonly HelpTopic DeveloperModeNotice = new(
+        "隐藏开发者模式提示",
+        "隐藏国服卫月登录时在聊天栏发送的「启用了开发者模式」通知和随附的「配置」链接。",
+        [
+            "在「维护 → 启动与退出」切换。已显示的聊天记录会保留。",
+            "此项不改变卫月的开发者模式。若你没有主动开启该模式，请在卫月设置中检查。",
+        ],
+        Scope: "仅匹配卫月原始通知。玩家消息、更新日志、其他警告和错误照常显示。");
 
     internal static readonly HelpTopic ExitCountdown = new(
         "确认退出游戏后跳过倒计时",

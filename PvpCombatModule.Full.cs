@@ -192,7 +192,7 @@ internal sealed unsafe partial class PvpCombatModule
         var n = 0;
         foreach (var button in buttons)
         {
-            var id = manager->GetAdjustedActionId(button);
+            var id = AdjustJobAction(manager, f.Job, button);
             if (id >= PvpTargetPolicy.SingleTarget)
             {
                 ++diagnostics.VirtualReturns;
@@ -207,7 +207,7 @@ internal sealed unsafe partial class PvpCombatModule
         }
         if (chain != 0)
         {
-            var step = manager->GetAdjustedActionId(chain);
+            var step = AdjustJobAction(manager, f.Job, chain);
             if (step is > 0 and < PvpTargetPolicy.SingleTarget) actions[n++] = step;
             else if (step >= PvpTargetPolicy.SingleTarget) ++diagnostics.VirtualReturns;
         }
