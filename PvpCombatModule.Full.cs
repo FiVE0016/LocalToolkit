@@ -124,6 +124,7 @@ internal sealed unsafe partial class PvpCombatModule
         }
         var attackRange = data.GetExcelSheet<Skill>().GetRow(PvpTargetPolicy.BasicAttack(job)).Range;
         var close = f.Distance <= attackRange;
+        if (!close && TrySealRockMount(manager, player, now)) return;
         if (!close && (combat && TrySpeedStar(manager, player, false, now) || TrySprint(manager, player, now))) return;
         diagnostics.Wait(close ? f.Gcd > 0 ? RotationCheck.Gcd : RotationCheck.Skill :
             f.Nearest == null ? f.Enemies > 0 ? RotationCheck.Obstructed : RotationCheck.NoEnemy : RotationCheck.Distant);
@@ -172,7 +173,7 @@ internal sealed unsafe partial class PvpCombatModule
     {
         if (f.Role == 0 || f.Role == PvpAbilityPolicy.RoleSlot || f.Role is 43250 or 43255 or 43256) return false;
         if (f.Role == PvpAbilityPolicy.SpeedStar)
-            return f.Combat && TrySpeedStar(manager, f.Player, true, f.Now);
+            return f.Combat && (f.Distance <= 25 || !AutoMount) && TrySpeedStar(manager, f.Player, true, f.Now);
         if (f.Role == Smn.Comet && (f.Job == Smn.Job || f.Distance <= 12 || !f.Combat ||
             summonerStand.ElapsedMs < 1000 || f.Hp < 65 || burst.Threatened)) return false;
         if (f.Distance > 25 && f.Role is not (43251 or Smn.Comet)) return false;

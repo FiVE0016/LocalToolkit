@@ -175,6 +175,46 @@ internal static class MatchTests
         TestSheltron(check);
         TestScream(check);
         TestSummons(check);
+        TestSupplementRejections(check);
+    }
+
+    private static void TestSupplementRejections(Action<bool,string> check)
+    {
+        var stats = new PvpMatchStats();
+        stats.Submit(1000, Purify, 1, true);
+        check(stats.Receive(new(1170, Purify, 1, 579)) && stats.SupplementReadyAt(Purify, 2500) == 1670 &&
+            stats.Waiting(1669, 1) && !stats.Waiting(1670, 1), "Purify rechecks only after the 579 backoff");
+        check(stats.SupplementReadyAt(Purify, 1500) == 1500 && stats.SupplementReadyAt(Recuperate, 2050) == 2050,
+            "recheck cannot extend a shorter hold or affect other actions");
+        stats.Submit(1700, Recuperate, 2, true);
+        check(stats.Receive(new(1900, Recuperate, 2, 579)) && stats.SupplementReadyAt(Recuperate, 2750) == 2400,
+            "Recuperate has an independent fast recheck");
+        stats.Submit(2400, Purify, 3, true);
+        check(stats.Receive(new(2600, Purify, 3, 579)) && stats.SupplementReadyAt(Purify, 3900) == 3900,
+            "no repeated fast recheck inside two seconds");
+        stats.Submit(3900, Purify, 4, true);
+        check(stats.Receive(new(4100, Purify, 4, 579)) && stats.SupplementReadyAt(Purify, 5400) == 4600,
+            "Purify recheck becomes available again");
+        check(!stats.Receive(new(4200, Purify, 4, 579)) && stats.SupplementReadyAt(Purify, 5400) == 5400,
+            "duplicate reply cannot release a hold");
+
+        foreach (var reply in new PvpMatchStats.Reply[] {
+            new(1200, Purify, 1), new(1200, Purify, 1, 582), new(1200, Purify, 2, 579),
+            new(1200, Purify, 0, 579), new(2001, Purify, 1, 579), new(1200, Sprint, 1, 579) })
+        {
+            var other = new PvpMatchStats();
+            other.Submit(1000, reply.Action, 1, true);
+            other.Receive(reply);
+            check(other.SupplementReadyAt(reply.Action, 3000) == 3000, $"preserve normal hold for {reply}");
+        }
+        foreach (var accepted in new[] { true, false })
+        {
+            var later = new PvpMatchStats();
+            later.Submit(1000, Recuperate, 1, true);
+            later.Submit(1500, Recuperate, 2, accepted);
+            check(later.Receive(new(1600, Recuperate, 1, 579)) &&
+                later.SupplementReadyAt(Recuperate, 2550) == 2550, $"old 579 after newer attempt, accepted={accepted}");
+        }
     }
 
     private static void TestScream(Action<bool,string> check)

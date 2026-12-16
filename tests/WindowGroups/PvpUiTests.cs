@@ -110,6 +110,12 @@ internal static unsafe partial class Program
             }
             Check(Page("PvpStats").Contains("当前槽值") && Page("PvpFocusFire").Contains("跟随队友集火") &&
                 Page("PvpAutoGuard").Contains("自动自愈"), "PvP search opens stats, targeting and survival pages");
+            Check(Read(cfg, "PvpSealRockMount") is false && Page("PvpSealRockMount").Contains("尘封秘岩移动时自动上坐骑"),
+                "mount search opens survival without enabling the rotation");
+            cfg.GetType().GetProperty("PvpSealRockMount")!.SetValue(cfg, true);
+            Check(Page("PvpSealRockMount").Contains("改用随机坐骑") && Read(combat, "RotationEnabled") is false,
+                "active mount preference exposes mount choices without enabling the rotation");
+            cfg.GetType().GetProperty("PvpSealRockMount")!.SetValue(cfg, false);
             var all = Page("PvpAllSkills");
             Check(Read(cfg, "PvpSealRockStableIcon") is true &&
                 Page("PvpSealRockStableIcon").Contains("稳定尘封秘岩单体键图标"),

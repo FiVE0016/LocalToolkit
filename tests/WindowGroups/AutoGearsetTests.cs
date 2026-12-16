@@ -4,6 +4,7 @@ internal static unsafe partial class Program
 {
     static void TestAutoGearset()
     {
+        TestGearsetSync();
         var moduleType = kit.GetType("LocalToolkit.AutoGearsetModule", true)!;
         var module = System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(moduleType);
         var change = moduleType.GetMethod("RecordSwitch", B)!.CreateDelegate<Action<int, int>>(module);

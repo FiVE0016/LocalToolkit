@@ -17,6 +17,7 @@ internal static partial class MaintenancePanel
     private static string? pvpFocusFireError, pvpBurstGuardError;
     private static string? pvpSheathedError, pvpMachinistError, pvpSprintError, pvpElixirError;
     private static string? pvpIconError, pvpSealRockIconError;
+    private static string? pvpMountError, pvpMountChoiceError;
     private static string? pvpSummonerLimitError, pvpSummonerCometError;
     private static string? pvpPaladinLimitError, pvpWarriorLimitError, pvpWarriorFrontlinePullError;
     private static long pvpMacroCopiedUntil;
@@ -34,7 +35,7 @@ internal static partial class MaintenancePanel
             _ when topic == ToolboxHelp.PvpAutoPurify || topic == ToolboxHelp.PvpAutoGuard ||
                    topic == ToolboxHelp.PvpGuardThreshold || topic == ToolboxHelp.PvpBurstGuard ||
                    topic == ToolboxHelp.PvpAutoRecuperate || topic == ToolboxHelp.PvpHealThreshold ||
-                   topic == ToolboxHelp.PvpAutoSprint || topic == ToolboxHelp.PvpAutoElixir => PvpPage.Survival,
+                   topic == ToolboxHelp.PvpSealRockMount || topic == ToolboxHelp.PvpAutoSprint || topic == ToolboxHelp.PvpAutoElixir => PvpPage.Survival,
             _ => PvpPage.Jobs,
         };
         pvpPreviewJob = topic switch
@@ -80,7 +81,7 @@ internal static partial class MaintenancePanel
                 DrawPvpTargets(combat.Preferences);
                 break;
             case PvpPage.Survival:
-                DrawPvpSurvival(combat.Preferences);
+                DrawPvpSurvival(combat);
                 break;
             case PvpPage.Stats:
                 ImGui.TextUnformatted("统计说明 · /ltpvp stats");
@@ -345,8 +346,9 @@ internal static partial class MaintenancePanel
             "自动防御", static c => c.PvpAutoGuard, static (c, value) => c.PvpAutoGuard = value,
             ref pvpGuardError);
 
-    private static void DrawPvpSurvival(ToolboxPreferences preferences)
+    private static void DrawPvpSurvival(PvpCombatModule combat)
     {
+        var preferences = combat.Preferences;
         ToolboxUi.Section("战斗中");
         DrawCombatOption(preferences, null, ToolboxHelp.PvpAutoPurify,
             "自动净化", static c => c.PvpAutoPurify, static (c, value) => c.PvpAutoPurify = value,
@@ -382,6 +384,31 @@ internal static partial class MaintenancePanel
         }
         ImGui.TextWrapped("依次检查净化、防御和自愈。净化和自愈各需 2000 MP。防御期间暂停出招。");
         ToolboxUi.Section("移动与休整");
+        DrawCombatOption(preferences, null, ToolboxHelp.PvpSealRockMount,
+            "尘封秘岩移动时自动上坐骑", static c => c.PvpSealRockMount,
+            static (c, value) => c.PvpSealRockMount = value, ref pvpMountError);
+        if (preferences.Current.PvpSealRockMount)
+        {
+            ImGui.Indent();
+            ImGui.TextWrapped($"首选坐骑 · {combat.PreferredMountName}");
+            var ridden = combat.RiddenMount;
+            ImGui.BeginDisabled(ridden == 0);
+            var useCurrent = ImGui.SmallButton("使用当前骑乘的坐骑");
+            ImGui.EndDisabled();
+            ImGui.SameLine();
+            var random = ImGui.SmallButton("改用随机坐骑");
+            if (random || useCurrent && ridden != 0)
+            {
+                try
+                {
+                    preferences.Update(next => next.PvpSealRockMountId = random ? 0u : ridden);
+                    pvpMountChoiceError = null;
+                }
+                catch (Exception error) { pvpMountChoiceError = $"未能保存首选坐骑。{DiagnosticPrivacy.Error(error)}"; }
+            }
+            if (pvpMountChoiceError != null) ImGui.TextWrapped(pvpMountChoiceError);
+            ImGui.Unindent();
+        }
         DrawCombatOption(preferences, null, ToolboxHelp.PvpAutoSprint,
             "移动时自动补充冲刺", static c => c.PvpAutoSprint, static (c, value) => c.PvpAutoSprint = value,
             ref pvpSprintError);

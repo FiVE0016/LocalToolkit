@@ -76,6 +76,8 @@ internal sealed unsafe partial class PvpCombatModule
             }
             if (pet == 0 && reply.Sequence != 0) warriorTiming.ObserveReply(reply.Sequence, reply.At);
             if (!stats.Receive(reply)) continue;
+            if (reply.Error == 579 && nextSupplement.TryGetValue(reply.Action, out var normal))
+                nextSupplement[reply.Action] = stats.SupplementReadyAt(reply.Action, normal);
             warriorTiming.Receive(reply);
             if (reply.Action == PvpPaladinPolicy.Confiteor && reply.Error == 0 && reply.Sequence != 0)
                 lastConfiteorConfirmed = reply.At;
@@ -118,7 +120,8 @@ internal sealed unsafe partial class PvpCombatModule
         }
         if (statsOwner == 0 || !daily.Ready || daily.Maintenance) return;
         var gauge = LimitBreakController.Addresses.Instance.Value != 0 ? LimitBreakController.Instance() : null;
-        diagnostics.SampleGauge(now, gauge == null ? 0 : gauge->CurrentUnits, gauge == null ? 0 : gauge->BarUnits);
+        diagnostics.SampleGauge(now, gauge == null ? 0 : gauge->CurrentUnits, gauge == null ? 0 : gauge->BarUnits,
+            condition[Dalamud.Game.ClientState.Conditions.ConditionFlag.Mounted]);
         try { rejectObserver.Refresh(now); }
         catch (Exception e) { log.Debug("[PvP] 拒绝统计暂不可用。{Error}", DiagnosticPrivacy.Error(e)); }
     }

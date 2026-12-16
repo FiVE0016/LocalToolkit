@@ -18,13 +18,17 @@ internal sealed class PvpMatchDiagnostics
     private readonly int[] checks = new int[Enum.GetValues<ElixirCheck>().Length];
     private static readonly string[] Labels =
         ["选项关闭", "无需恢复", "移动中", "敌方玩家", "敌对单位", "未站满 1 秒", "操作暂停", "技能未就绪", "已提交"];
+    internal PvpMountWindow Mount { get; } = new();
     private long lastGauge;
+    private bool wasMounted;
+    internal long MountedFullMs { get; private set; }
     private bool full;
     internal int Peak { get; private set; }
     internal int Capacity { get; private set; }
     internal long FullMs { get; private set; }
     internal long BestRestMs { get; private set; }
-    internal bool HasChecks { get; private set; }
+    private bool hasChecks;
+    internal bool HasChecks => hasChecks || Mount.Attempts != 0;
     private readonly int[] waits = new int[Enum.GetValues<RotationCheck>().Length];
     private static readonly string[] WaitLabels =
         ["手动让行", "咏唱", "技能队列", "动作锁或选地", "防御", "等回执", "软目标", "受控", "Wrath 未就绪",
@@ -46,7 +50,7 @@ internal sealed class PvpMatchDiagnostics
 
     internal void Wait(RotationCheck reason, uint code = 0)
     {
-        HasChecks = true;
+        hasChecks = true;
         ++waits[(int)reason];
         if (code > 0) codes[code] = codes.GetValueOrDefault(code) + 1;
     }
@@ -68,7 +72,7 @@ internal sealed class PvpMatchDiagnostics
     // polls. Never log the object ID or count a second pass as a new tick.
     internal void Recommend(long now, uint action, ulong enemy)
     {
-        HasChecks = true;
+        hasChecks = true;
         ++Recommendations;
         if (previousAction != 0 && now - previousAt is >= 0 and <= 500)
         {
@@ -89,11 +93,11 @@ internal sealed class PvpMatchDiagnostics
         return $"循环等待检查　{(items.Count == 0 ? "无" : string.Join("、", items))}{detail}" +
             Environment.NewLine + $"自动单体推荐 {Recommendations} 次，半秒内换技能 {Switches}、换目标 {Retargets}，" +
             $"换技能探测找到目标 {AlternateProbes}、轮内改选 {Reranks}、恢复方案 {Rescued}。外部请求未受理 {FailedInputs}，连按让自动优先 {AutoPriority}，技能变换返回虚拟键 {VirtualReturns}{icons}" +
-            Environment.NewLine + $"跨模式检查　PvE 推荐 {PvePresets}、变换 {PveAdjustments}、拦截外部输入 {PveInputs}、选技恢复 {PveRecovered}、拦截无效自动方案 {InvalidPlans}";
+            Environment.NewLine + $"跨模式检查　PvE 推荐 {PvePresets}、变换 {PveAdjustments}、拦截外部输入 {PveInputs}、选技恢复 {PveRecovered}、拦截无效自动方案 {InvalidPlans}" + Mount.Summary;
     }
     internal int Count(ElixirCheck reason) => checks[(int)reason];
 
-    internal void SampleGauge(long now, int units, int capacity)
+    internal void SampleGauge(long now, int units, int capacity, bool mounted = false)
     {
         if (capacity <= 0 || units < 0 || units > capacity)
         {
@@ -101,7 +105,11 @@ internal sealed class PvpMatchDiagnostics
             return;
         }
         if (full && now - lastGauge is > 0 and <= 1500 && capacity == Capacity)
+        {
             FullMs += now - lastGauge;
+            if (wasMounted) MountedFullMs += now - lastGauge;
+        }
+        wasMounted = mounted;
         if (Capacity == 0 || (long)units * Capacity > (long)Peak * capacity)
             (Peak, Capacity) = (units, capacity);
         lastGauge = now;
@@ -110,13 +118,14 @@ internal sealed class PvpMatchDiagnostics
 
     internal void Observe(ElixirCheck reason, long restMs = 0)
     {
-        HasChecks = true;
+        hasChecks = true;
         ++checks[(int)reason];
         BestRestMs = Math.Max(BestRestMs, restMs);
     }
 
     internal string GaugeText => Capacity == 0 ? "极限槽未采集" :
-        $"极限槽最高 {Peak}/{Capacity}，{(Peak == Capacity ? $"累计满槽约 {FullMs / 1000d:F1} 秒" : "未满槽")}";
+        $"极限槽最高 {Peak}/{Capacity}，{(Peak == Capacity ? $"累计满槽约 {FullMs / 1000d:F1} 秒" : "未满槽")}" +
+        (MountedFullMs > 0 ? $"（其中骑乘约 {MountedFullMs / 1000d:F1} 秒）" : "");
 
     internal string ElixirText()
     {

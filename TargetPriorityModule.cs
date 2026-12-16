@@ -36,6 +36,7 @@ internal sealed class TargetPriorityModule : IDisposable
     private readonly TargetPriorityAdapters adapters;
     private readonly PartySupport partySupport;
     private readonly BossTargetPriorityAdapter bossTarget;
+    private readonly BossLoginFollow loginFollow;
     private readonly BossRotationTargetAdapter bossRotation;
     private readonly WrathActionTargetAdapter wrathAction;
     private readonly AutoDutyTargetPriorityAdapter dutyActions;
@@ -85,6 +86,7 @@ internal sealed class TargetPriorityModule : IDisposable
         enabled = preferences.Current.ManualTargetPriority;
         adapters = new TargetPriorityAdapters(pi, log, wrathIpcAvailability);
         bossTarget = new BossTargetPriorityAdapter(pi, log);
+        loginFollow = new BossLoginFollow(pi, commands, log, client.IsLoggedIn);
         bossRotation = new BossRotationTargetAdapter(pi, log, Capturing, EffectiveActionTarget, RouteBossAction, delayBossAction,
             combatAssistanceEnabled, pauseForInvincibility, routeAutomaticAttack,
             reserveTankInvulnerability: () => gameReady && framework.IsInFrameworkUpdateThread && ReserveTankInvulnerability);
@@ -134,6 +136,9 @@ internal sealed class TargetPriorityModule : IDisposable
         }
     }
 
+    internal ToolboxPreferences Preferences => preferences;
+    internal string? PvpBossStatus => bossTarget.PvpStatus;
+    internal string? LoginFollowStatus => loginFollow.Status;
     internal bool Enabled => enabled;
     internal bool PartySupportPriority => preferences.Current.PartySupportPriority;
     internal bool UnlockOnTargetDeath => preferences.Current.UnlockOnTargetDeath;
@@ -301,12 +306,21 @@ internal sealed class TargetPriorityModule : IDisposable
 
     private void Update(IFramework _)
     {
-        if (disposed || !daily.Ready)
+        if (disposed)
             return;
         try
         {
+            var loggedIn = client.IsLoggedIn;
+            var pvp = loggedIn && client.IsPvP;
+            var ready = daily.Ready;
+            var config = preferences.Current;
+            bossTarget.UpdatePvp(ready && pvp && config.PauseBossTargetInPvp);
+            loginFollow.Update(config.BossFollowSelfOnLogin, loggedIn, ready && !pvp && client.TerritoryType != 0 &&
+                !condition[ConditionFlag.BetweenAreas] && !condition[ConditionFlag.BetweenAreas51]);
+            if (!ready) return;
+
             var player = objects.LocalPlayer;
-            gameReady = client.IsLoggedIn && !client.IsPvP && player is { IsDead: false } &&
+            gameReady = loggedIn && !pvp && player is { IsDead: false } &&
                         !condition[ConditionFlag.BetweenAreas] && !condition[ConditionFlag.BetweenAreas51];
             var playerId = player?.GameObjectId ?? 0;
             if ((state.Locked != 0 || state.Borrowed != null) &&

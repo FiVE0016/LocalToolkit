@@ -256,7 +256,7 @@ public sealed class Plugin : IDalamudPlugin
 
         try
         {
-            autoGearset = new AutoGearsetModule(preferences, framework, clientState, condition, objects, log, interop, data);
+            autoGearset = new AutoGearsetModule(preferences, framework, clientState, condition, objects, log, interop, data, gameGui);
         }
         catch (Exception ex)
         {

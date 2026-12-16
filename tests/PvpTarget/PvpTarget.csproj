@@ -24,6 +24,7 @@
     <Compile Include="../../PvpTurretPolicy.cs" Link="PvpTurretPolicy.cs" />
     <Compile Include="../../PvpMatchStats.cs" Link="PvpMatchStats.cs" />
     <Compile Include="../../PvpRestWindow.cs" Link="PvpRestWindow.cs" />
+    <Compile Include="../../PvpMountWindow.cs" Link="PvpMountWindow.cs" />
     <Compile Include="../../PvpMatchDiagnostics.cs" Link="PvpMatchDiagnostics.cs" />
     <Compile Include="../../PvpRecommendation.cs" Link="PvpRecommendation.cs" />
     <Compile Include="../../PvpMitigation.cs" Link="PvpMitigation.cs" />

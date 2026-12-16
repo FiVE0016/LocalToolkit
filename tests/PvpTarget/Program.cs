@@ -26,6 +26,7 @@ FinisherTests.Run();
 ScatterTests.Run();
 TurretTests.Run();
 MatchTests.Run(Check);
+MountTests.Run(Check);
 Console.WriteLine("Finisher, Scattergun, turret, movement and match statistics tests passed.");
 
 // CN PvP actions with a hostile target, used to check the reach of self buffs.

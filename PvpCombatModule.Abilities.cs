@@ -114,6 +114,7 @@ internal sealed unsafe partial class PvpCombatModule
 
     private bool TrySprint(ActionManager* manager, IPlayerCharacter player, long now)
     {
+        if (AutoMount && diagnostics.Mount.ProtectOpening(now)) return false;
         if (!Preferences.Current.PvpAutoSprint || client.TerritoryType == PvpTargetPolicy.Den ||
             now < nextSupplement.GetValueOrDefault(Sprint) || now - lastCast < 1200) return false;
         var map = AgentMap.Instance();

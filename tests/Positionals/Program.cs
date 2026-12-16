@@ -93,6 +93,9 @@ context.Resolving += (c, name) =>
 var boss = context.LoadFromAssemblyPath(Path.Combine(paths[1], "BossMod.dll"));
 var rotations = context.LoadFromAssemblyPath(Path.Combine(paths[1], "BossMod.Autorotation.dll"));
 var toolkit = context.LoadFromAssemblyPath(paths[2]);
+var beforeAi = checks;
+BossAiTests.Run(boss, rotations, toolkit, Check);
+Console.WriteLine($"OK {checks - beforeAi} BossMod AI checks");
 var goalTests = new BossGoalFixture(boss, rotations, toolkit);
 var policyCount = checks;
 goalTests.Run(Check);

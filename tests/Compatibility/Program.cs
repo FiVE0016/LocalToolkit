@@ -49,6 +49,9 @@ foreach (var file in paths.Skip(1))
 
     switch (assembly.GetName().Name)
     {
+        case "BossMod.Autorotation":
+            Probe("BossMod.Autorotation.MiscAI.AutoTarget", "Execute/4");
+            break;
         case "BossMod":
             Probe("BossMod.Interfaces.HintExecutor", "Execute/0", "SetTarget/2");
             Probe("BossMod.ActionQueue", "FindBest", "Push/11");

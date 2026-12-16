@@ -82,6 +82,7 @@ internal sealed unsafe partial class PvpCombatModule
             nextTick = now + (RotationEnabled || watchingFocus ? 90 : 1000);
             if (wrath != null && (!client.IsPvP || (!RotationEnabled && pi.GetPlugin(wrath) is not { IsLoaded: true })))
                 ClearWrath();
+            var waitingForMount = WaitingForMount(now);
             if (!RotationEnabled) return;
             if (now < failedUntil)
             {
@@ -89,6 +90,7 @@ internal sealed unsafe partial class PvpCombatModule
                 return;
             }
             if (!client.IsLoggedIn) { ToggleRotation(); return; }
+            if (waitingForMount) return;
             if (!InPvp() || completed)
             {
                 if (statsOwner != 0) diagnostics.Wait(condition[ConditionFlag.Mounted]
@@ -464,6 +466,7 @@ internal sealed unsafe partial class PvpCombatModule
             // a 25y weaponskill plan, or let Sprint consume this opportunity.
             if (all && combat && noComboEnemy && !waitingForTurn &&
                 TryUnplannedTurret(manager, player, visible, now)) return;
+            if (!planned && blockedAction == 0 && !waitingForTurn && TrySealRockMount(manager, player, now)) return;
             if (combat && TrySpeedStar(manager, player, planned || blockedAction != 0, now)) return;
             if (planned || blockedAction != 0 || waitingForTurn) sprintWindow.Reset();
             else if (TrySprint(manager, player, now)) return;
@@ -522,6 +525,7 @@ internal sealed unsafe partial class PvpCombatModule
                 return;
             }
             lastCast = now;
+            if (plan.Enemy != 0 && AutoMount) diagnostics.Mount.Attacked(now);
             if (plan.Action == Pld.Confiteor) lastConfiteorRequest = now;
             if (plan.Action == War.Scream)
             {

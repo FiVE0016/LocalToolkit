@@ -11,6 +11,8 @@ public sealed class Configuration : IPluginConfiguration
     public bool AutoHideOrderHotbar { get; set; }
     public bool AutoRetryRepositories { get; set; }
     public bool AutoFillPluginIcons { get; set; } = true;
+    public bool PauseBossTargetInPvp { get; set; } = true;
+    public bool BossFollowSelfOnLogin { get; set; }
     public bool ManualTargetPriority { get; set; }
     public bool PartySupportPriority { get; set; }
     public bool ManualTargetSingleTargetOnly { get; set; }
@@ -35,6 +37,8 @@ public sealed class Configuration : IPluginConfiguration
     public bool PvpWhileSheathed { get; set; }
     public bool PvpMachinistAllAttacks { get; set; }
     public bool PvpMachinistStableIcon { get; set; } = true;
+    public bool PvpSealRockMount { get; set; }
+    public uint PvpSealRockMountId { get; set; }
     public bool PvpSealRockStableIcon { get; set; } = true;
     public bool PvpSummonerLimit { get; set; } = true;
     public bool PvpSummonerComet { get; set; } = true;

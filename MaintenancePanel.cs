@@ -11,6 +11,8 @@ internal static partial class MaintenancePanel
     private static string? aoeSaveError;
     private static string? developerNoticeSaveError;
     private static string? gearsetSaveError;
+    private static string? bossPvpSaveError;
+    private static string? bossFollowSaveError;
 
     internal static void DrawCombat(TargetPriorityModule? targetPriority, SheathedAutomationModule? sheathedAutomation,
         IncomingAutoTargetModule incomingAutoTarget, MovementCastModule? movementCast, WrathTankTargetAdapter? wrathTankTarget,
@@ -28,6 +30,16 @@ internal static partial class MaintenancePanel
             ToolboxHelp.Inline(ToolboxHelp.IncomingAutoTarget);
             if (incomingAutoTarget.Status is { } error) ImGui.TextWrapped(error);
             else if (!available) ImGui.TextWrapped("进入角色后可修改游戏设置。");
+        }
+
+        if (ToolboxUi.Header("BossMod 联动"))
+        {
+            DrawCombatOption(targetPriority?.Preferences, targetPriority?.PvpBossStatus, ToolboxHelp.BossPvpTarget,
+                "PvP 时暂停 BossMod 自动选敌", static c => c.PauseBossTargetInPvp,
+                static (c, value) => c.PauseBossTargetInPvp = value, ref bossPvpSaveError);
+            DrawCombatOption(targetPriority?.Preferences, targetPriority?.LoginFollowStatus, ToolboxHelp.BossLoginFollow,
+                "登录后让 BossMod 跟随自己", static c => c.BossFollowSelfOnLogin,
+                static (c, value) => c.BossFollowSelfOnLogin = value, ref bossFollowSaveError);
         }
 
         if (ToolboxUi.Header("移动与咏唱协调"))
@@ -373,7 +385,7 @@ internal static partial class MaintenancePanel
                 catch (Exception error) { gearsetSaveError = $"设置保存失败。{DiagnosticPrivacy.Error(error)}"; }
             }
             ToolboxHelp.Inline(MaintenanceHelpTopics.BestGearset);
-            ImGui.TextWrapped("只从身上和兵装库选装备。换装成功后，会覆盖当前套装登记的装备。");
+            ImGui.TextWrapped("只从身上和兵装库选装备。即使没有升级，投影、染色或魔晶石等变化也会更新到当前套装。");
             if (gearsetSaveError != null) ImGui.TextWrapped(gearsetSaveError);
             if (autoGearset == null) ImGui.TextWrapped("套装更新未加载，请查看卫月日志。");
             else if (enabled) ImGui.TextWrapped(autoGearset.Status);

@@ -3,13 +3,15 @@ using Dalamud.Hooking;
 using Dalamud.Plugin.Services;
 using FFXIVClientStructs.FFXIV.Client.Game;
 using FFXIVClientStructs.FFXIV.Client.UI.Misc;
+using FFXIVClientStructs.FFXIV.Client.UI.Agent;
+using Character = FFXIVClientStructs.FFXIV.Client.Game.Character.Character;
 using Lumina.Excel;
 using Lumina.Excel.Sheets;
 using static LocalToolkit.AutoGearsetPlan;
 
 namespace LocalToolkit;
 
-internal sealed unsafe class AutoGearsetModule : IDisposable
+internal sealed unsafe partial class AutoGearsetModule : IDisposable
 {
     private readonly ToolboxPreferences preferences;
     private readonly IFramework framework;
@@ -19,6 +21,7 @@ internal sealed unsafe class AutoGearsetModule : IDisposable
     private readonly IPluginLog log;
     private readonly IGameInteropProvider interop;
     private readonly IDataManager data;
+    private readonly IGameGui gameGui;
     private Hook<RaptureGearsetModule.Delegates.EquipGearset>? hook;
     private ExcelSheet<Item>? items;
     private volatile bool armed, disposed;
@@ -41,11 +44,15 @@ internal sealed unsafe class AutoGearsetModule : IDisposable
         internal int WaitingFor = -1, Changed;
         internal uint Previous;
         internal long Sent, StableSince;
-        internal bool Saving;
+        internal readonly GearDetails[] Worn = new GearDetails[Count], Before = new GearDetails[Count];
+        internal GearView View, RegisteredView;
+        internal int Attempts;
+        internal long LastSave;
+        internal bool ChangedSinceSave;
     }
 
     internal AutoGearsetModule(ToolboxPreferences preferences, IFramework framework, IClientState client,
-        ICondition condition, IObjectTable objects, IPluginLog log, IGameInteropProvider interop, IDataManager data)
+        ICondition condition, IObjectTable objects, IPluginLog log, IGameInteropProvider interop, IDataManager data, IGameGui gameGui)
     {
         this.preferences = preferences;
         this.framework = framework;
@@ -55,6 +62,7 @@ internal sealed unsafe class AutoGearsetModule : IDisposable
         this.log = log;
         this.interop = interop;
         this.data = data;
+        this.gameGui = gameGui;
         framework.Update += Update;
     }
 
@@ -81,7 +89,7 @@ internal sealed unsafe class AutoGearsetModule : IDisposable
         {
             if (RaptureGearsetModule.Addresses.EquipGearset.Value == 0 ||
                 RaptureGearsetModule.MemberFunctionPointers.GetGearset == null ||
-                RaptureGearsetModule.MemberFunctionPointers.UpdateGearset == null ||
+                AgentGearSet.MemberFunctionPointers.UpdateGearset == null ||
                 RecommendEquipModule.MemberFunctionPointers.SetupForClassJob == null ||
                 InventoryManager.MemberFunctionPointers.GetInventoryContainer == null ||
                 InventoryManager.MemberFunctionPointers.CanEquip == null ||
@@ -90,7 +98,7 @@ internal sealed unsafe class AutoGearsetModule : IDisposable
             hook = interop.HookFromAddress<RaptureGearsetModule.Delegates.EquipGearset>(
                 RaptureGearsetModule.Addresses.EquipGearset.Value, OnEquip);
             hook.Enable();
-            log.Information("[自动最强装备] 已接入套装切换。");
+            log.Information("[自动最强装备] 已接入套装切换和游戏套装更新接口。");
         }
     }
 
@@ -131,7 +139,7 @@ internal sealed unsafe class AutoGearsetModule : IDisposable
                 Finish(work, "角色无法更换装备，已停止。");
                 return;
             }
-            Step(work, player.ClassJob.RowId, now);
+            Step(work, player.ClassJob.RowId, (Character*)player.Address, now);
         }
         catch (Exception ex)
         {
@@ -150,7 +158,7 @@ internal sealed unsafe class AutoGearsetModule : IDisposable
         c[ConditionFlag.WatchingCutscene78] || c[ConditionFlag.TradeOpen] || c[ConditionFlag.Crafting] ||
         c[ConditionFlag.Gathering] || c[ConditionFlag.MeldingMateria] || c[ConditionFlag.Occupied39];
 
-    private void Step(Request r, uint job, long now)
+    private void Step(Request r, uint job, Character* player, long now)
     {
         var sets = RaptureGearsetModule.Instance();
         var inv = InventoryManager.Instance();
@@ -178,17 +186,24 @@ internal sealed unsafe class AutoGearsetModule : IDisposable
 
         var equipped = inv->GetInventoryContainer(InventoryType.EquippedItems);
         if (equipped == null || !equipped->IsLoaded || equipped->Size < Count) return;
+        var view = GearView.Current(player);
+        var changed = r.View != view;
+        r.View = view;
         for (var i = 0; i < Count; i++)
         {
             var item = equipped->GetInventorySlot(i);
             if (item == null || item->IsSymbolic) return;
             r.Live[i] = Id(item);
+            var details = GearDetails.Worn(item, r.Live[i]);
+            changed |= details != r.Worn[i];
+            r.Worn[i] = details;
         }
         if (r.Live[0] == 0) return;
-        if (r.Saving)
+        if (changed) r.StableSince = now;
+        if (r.Attempts != 0)
         {
-            if (Matches(entry, r.Plan!.Target) && r.Live.AsSpan().SequenceEqual(r.Plan.Target))
-                Finish(r, $"已更换 {r.Changed} 件兵装库装备并更新套装。");
+            r.ChangedSinceSave |= changed;
+            VerifySave(r, entry, now);
             return;
         }
 
@@ -196,7 +211,12 @@ internal sealed unsafe class AutoGearsetModule : IDisposable
         {
             r.Job = entry->ClassJob;
             r.Plate = entry->GlamourSetLink;
-            for (var i = 0; i < Count; i++) r.Saved[i] = entry->Items[i].ItemId;
+            r.RegisteredView = GearView.Saved(entry);
+            for (var i = 0; i < Count; i++)
+            {
+                r.Before[i] = GearDetails.Registered(ref entry->Items[i]);
+                r.Saved[i] = r.Before[i].Id;
+            }
             if (r.Saved[0] != r.Live[0] || r.Saved[13] != r.Live[13]) return;
             r.Initial = (uint[])r.Live.Clone();
             r.SetName = entry->Name.ToArray();
@@ -207,7 +227,7 @@ internal sealed unsafe class AutoGearsetModule : IDisposable
             return;
         }
 
-        if (!Matches(entry, r.Saved) || entry->BannerIndex != r.Banner || !entry->Name.SequenceEqual(r.SetName))
+        if (!OriginalSet(r, entry))
         {
             Finish(r, "套装记录已变更，未覆盖。");
             return;
@@ -241,11 +261,7 @@ internal sealed unsafe class AutoGearsetModule : IDisposable
         if (disposed || !preferences.Current.AutoBestGearset || Volatile.Read(ref pending) != r) return;
         if (slot < 0)
         {
-            if (r.Changed == 0) { Finish(r, "兵装库中暂无可提升的推荐装备。"); return; }
-            if (r.StableSince == 0) { r.StableSince = now; return; }
-            if (now - r.StableSince < 350) return;
-            r.Saving = true;
-            if (sets->UpdateGearset(r.Index) < 0) Finish(r, "装备已更换，但游戏拒绝更新套装。");
+            SyncSet(r, entry, now);
             return;
         }
 
@@ -273,13 +289,6 @@ internal sealed unsafe class AutoGearsetModule : IDisposable
 
     private static uint Id(InventoryItem* item) => item->ItemId == 0 || item->Quantity == 0 ? 0 :
         item->ItemId + ((item->Flags & InventoryItem.ItemFlags.HighQuality) != 0 ? Hq : 0u);
-
-    private static bool Matches(RaptureGearsetModule.GearsetEntry* entry, uint[] ids)
-    {
-        for (var i = 0; i < Count; i++)
-            if (entry->Items[i].ItemId != ids[i]) return false;
-        return true;
-    }
 
     private AutoGearsetPlan Recommend(InventoryManager* inv, RecommendEquipModule* rec, uint[] equipped)
     {

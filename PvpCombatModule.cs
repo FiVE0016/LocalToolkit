@@ -94,6 +94,7 @@ internal sealed unsafe partial class PvpCombatModule : IDisposable
             preferences.Current.PvpGuardThreshold);
         log.Information("[PvP] 机工士自动使用全部攻击技能 {All}，收刀时也自动循环 {Sheathed}，总开关宏 /ltpvp toggle。",
             preferences.Current.PvpMachinistAllAttacks, preferences.Current.PvpWhileSheathed);
+        log.Information("[PvP] 尘封秘岩自动骑乘 {Enabled}，随自动循环总开关生效。", preferences.Current.PvpSealRockMount);
         log.Information("[PvP] 移动补冲刺 {Sprint}，安全站定 1 秒自动军用圣灵药 {Elixir}，大规模战场职能技 {Role}。",
             preferences.Current.PvpAutoSprint, preferences.Current.PvpAutoElixir, preferences.Current.PvpAutoRole);
         log.Information("[PvP] 召唤师自动极限技 {Limit}，自动彗星 {Comet}。",

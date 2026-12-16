@@ -12,6 +12,23 @@ internal sealed record HelpTopic(
 
 internal static class ToolboxHelp
 {
+    internal static readonly HelpTopic BossPvpTarget = new(
+        "PvP 时暂停 BossMod 自动选敌",
+        "进入 PvP 后暂停 BossMod 自动选敌，防止它切换或清空你的主目标。离开后恢复原规则。",
+        [
+            "与手动目标优先、PvP 按键选敌、自动循环开关相互独立。保留游戏手动选敌、焦点目标和 BossMod 自动移动。",
+            "BossMod 里的自动选敌按钮仍显示你保存的设置。请在「战斗 → BossMod 联动」查看本次 PvP 的接入状态。",
+        ]);
+
+    internal static readonly HelpTopic BossLoginFollow = new(
+        "登录后让 BossMod 跟随自己",
+        "在 BossMod 识别角色后选择跟随自己（#0），启用内置 AI。自动躲避还需要开启 BossMod 的移动。",
+        [
+            "每次登录只处理一次。已选择队友会保留，之后手动更换或停用跟随都不会被改回。进入 PvP 时暂缓执行。",
+            "关闭此项会停止下次自动跟随。要立即停用 AI，请在 BossMod 跟随下拉框里选「已停用」。",
+        ],
+        Commands: ["/vbmai follow slot1"]);
+
     internal static readonly HelpTopic TargetPriority = new(
         "手动目标优先",
         "把手动选中的敌人或队友交给已接入的自动循环。没有锁定时，循环仍可自行选择技能对象。",
@@ -438,6 +455,16 @@ internal static class ToolboxHelp
         ],
         Scope: PvpCombatOnly);
 
+    internal static readonly HelpTopic PvpSealRockMount = new(
+        "尘封秘岩移动时自动上坐骑",
+        "开启 PvP 自动循环后，转场移动时优先尝试上坐骑。只在尘封秘岩生效，无需收刀或停步。",
+        [
+            "在「PvP → 生存 → 移动与休整」开启。骑乘时可保存当前坐骑，未指定或未解锁时用随机坐骑。",
+            "优先处理保命和可用攻击。骑乘受限时可按原设置补冲刺。刚下坐骑后 3 秒不自动上坐骑，前 1 秒不补普通冲刺。",
+            "不会自动下坐骑。骑乘请求与随后确认的骑乘状态单独统计，不计入技能次数。",
+        ],
+        Scope: "遵循 /ltpvp 总开关与收刀设置。仅按游戏允许的时机提交骑乘。");
+
     internal static readonly HelpTopic PvpAutoSprint = new(
         "移动时自动补充 PvP 冲刺",
         "默认开启。自动循环开启后，在对战任务里移动且没有合适的攻击目标时，尝试使用普通冲刺。",
@@ -632,6 +659,7 @@ internal static class ToolboxHelp
             IncomingAutoTarget, MovementCast, SheathedAutomation,
             TargetPriority, PartySupport, ManualLock, TargetDeathRelease, SingleTarget, TwoEnemies,
         ]),
+        ("战斗 · BossMod 联动", [BossPvpTarget, BossLoginFollow]),
         ("战斗 · 近战自动身位",
         [
             MeleePositionals, MeleePositionalSolo, MeleePositionalIncludeCleared, MeleePositionalsInAutoDuty,
@@ -653,7 +681,7 @@ internal static class ToolboxHelp
         ("PvP · 自动循环中的技能",
         [
             PvpAutoPurify, PvpAutoGuard, PvpGuardThreshold, PvpBurstGuard, PvpAutoRecuperate, PvpHealThreshold,
-            PvpAutoAbilities, PvpAutoRole, PvpAutoSprint, PvpAutoElixir, PvpStats,
+            PvpAutoAbilities, PvpAutoRole, PvpSealRockMount, PvpAutoSprint, PvpAutoElixir, PvpStats,
         ]),
         ("PvP · WrathCombo 兼容补丁", [WrathPvpMonkFix]),
         ("道具与收纳",

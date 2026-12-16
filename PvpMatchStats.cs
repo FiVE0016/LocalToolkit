@@ -50,10 +50,22 @@ internal sealed class PvpMatchStats
     private long summonedAt;
     private Request? last;
     private long nextAuto, nextFastGuard;
+    private readonly Dictionary<uint, long> nextFastSupplement = [];
+    private uint latestSupplementSequence;
+    private Reply? supplementRejection;
     internal long GuardReadyAt { get; private set; }
+
+    // Read immediately after Receive. Only shorten our provisional hold.
+    // The normal action, resource and status checks still run on the next poll.
+    internal long SupplementReadyAt(uint action, long normalReadyAt) =>
+        supplementRejection is { } reply && reply.Action == action
+            ? Math.Min(normalReadyAt, reply.At + 500) : normalReadyAt;
 
     internal void Submit(long now, uint action, uint sequence, bool accepted)
     {
+        supplementRejection = null;
+        latestSupplementSequence = accepted && action is PvpAbilityPolicy.Recuperate or PvpAbilityPolicy.Purify
+            ? sequence : 0;
         if (!rows.TryGetValue(action, out var row)) rows[action] = row = new();
         ++row.Attempts;
         if (!accepted)
@@ -97,6 +109,7 @@ internal sealed class PvpMatchStats
 
     internal bool Receive(Reply e)
     {
+        supplementRejection = null;
         var id = e.Action;
         if (id == War.Scream)
         {
@@ -178,7 +191,18 @@ internal sealed class PvpMatchStats
                     nextAuto = GuardReadyAt = e.At + 200;
                     nextFastGuard = e.At + 2000;
                 }
-                else if (e.Error == 579) nextAuto = Math.Max(nextAuto, e.At + 500);
+                else if (e.Error == 579)
+                {
+                    nextAuto = Math.Max(nextAuto, e.At + 500);
+                    // Only the newest numbered Purify or Recuperate request may
+                    // release its own longer hold. Rate-limit each independently.
+                    if (current && e.Sequence != 0 && e.Sequence == latestSupplementSequence &&
+                        e.At - request.At <= 1000 && e.At >= nextFastSupplement.GetValueOrDefault(id))
+                    {
+                        supplementRejection = e;
+                        nextFastSupplement[id] = e.At + 2000;
+                    }
+                }
                 return true;
             }
             ++row.Confirmed;

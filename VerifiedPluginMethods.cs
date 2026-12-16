@@ -4,6 +4,7 @@ internal static class VerifiedPluginMethods
 {
     internal static readonly HashSet<string> Hashes = new(StringComparer.Ordinal)
     {
+        "0808590B3C5E56D13AE3A96B64A79CE47B9701D747323093C6BD38BFC3BD2A23", // 7.5.8.25 BossMod.Autorotation.MiscAI.AutoTarget.Execute
         // BossMod 7.5.8.24 and 7.5.8.25
         "B2B757E462D056DD2262E039BE93D15DCD88CE07FEE3C92609BC3BBA4CD035F1", // .24 AIHints.GoalSingleTarget(Actor, Actor, ...)
         "DDFC188D64AE82243F451675DEF949C6031D5DCE5F6FB12DB90C297DB834E736", // .24 AIHints.GoalAOECircle(float)
