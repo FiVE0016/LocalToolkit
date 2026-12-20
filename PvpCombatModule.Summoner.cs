@@ -44,17 +44,17 @@ internal sealed unsafe partial class PvpCombatModule
     private int SummonerContacts(IPlayerCharacter player, Skill skill, Span<Vector3> contacts, ReadOnlySpan<uint> self)
     {
         var origin = player.Position;
-        var reach = skill.Range + skill.EffectRange + 2;
+        var reach = RotationRange(skill.Range) + skill.EffectRange + 2;
         var count = 0;
         Span<uint> effects = stackalloc uint[64];
         foreach (var obj in objects.CharacterManagerObjects)
         {
             if (obj is not IBattleChara { IsTargetable: true, IsDead: false, CurrentHp: > 0, Address: not 0 } enemy ||
                 enemy.GameObjectId is 0 or 0xE0000000 || enemy.GameObjectId == player.GameObjectId ||
-                !PvpTargetPolicy.Eligible(client.TerritoryType, enemy is IPlayerCharacter, enemy is IBattleNpc npc ? npc.NameId : 0) ||
+                !EligibleEnemy(client.TerritoryType, enemy) ||
                 Vector3.DistanceSquared(origin, enemy.Position) > reach * reach ||
                 !ActionManager.CanUseActionOnTarget(skill.RowId, (GameObject*)enemy.Address)) continue;
-            var statuses = effects[..CopyStatuses(enemy, effects)];
+            var statuses = effects[..CopyEnemyStatuses(enemy, effects)];
             if (Smn.Protected(statuses) || PvpMitigation.DamageTaken(skill.RowId, statuses, self) <= 0) continue;
             contacts[count++] = enemy.Position;
             if (count == contacts.Length) break;

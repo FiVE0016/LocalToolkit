@@ -88,5 +88,74 @@ internal static class RadarLayoutTests
         foreach (var invalid in new[] { new Vector2(float.NaN, 500), Vector2.Zero, new Vector2(100, -1) })
             check(!PvpRadarLayout.Create(offset, invalid, em, 100, true, true, true, true, out _),
                 "skip drawing when the viewport is unavailable");
+
+        PvpRadarLayout Styled(RadarStyle style, int size, bool watch = true, bool danger = true,
+            bool retreat = true, bool radar = true, Vector2? viewport = null)
+        {
+            check(PvpRadarLayout.Create(offset, viewport ?? area, em, size, radar, watch, danger, retreat,
+                out var layout, style), $"create {style} radar at {size}%");
+            return layout;
+        }
+        static bool Close(float x, float y) => MathF.Abs(x - y) < .001f;
+        check(Styled(RadarStyle.Classic, 100) == normal && Styled((RadarStyle)999, 100) == normal,
+            "explicit classic and unknown saved styles preserve legacy defaults");
+        foreach (var style in new[] { RadarStyle.Side, RadarStyle.Compact })
+            check(Styled(style, 100, radar: false) == Styled(RadarStyle.Classic, 100, radar: false),
+                "text without a radar uses legacy geometry");
+        check(Styled(RadarStyle.Side, 100, false, false, false) ==
+            Styled(RadarStyle.Classic, 100, false, false, false), "no empty side panel without extra info");
+        check(Styled(RadarStyle.Compact, 100, false, false, false).Style == RadarStyle.Compact,
+            "compact can display a standalone dial");
+
+        foreach (var size in new[] { 50, 100, 250 })
+        {
+            var original = Layout(size);
+            check(Near(original.Center, new(original.Width / 2, .55f * em + original.Line + original.Radius)) &&
+                original.InfoX == 0 && original.InfoWidth == original.Width &&
+                Close(original.InfoY, .45f * em + original.RadarHeight) &&
+                Close(original.Height(true, true), original.BaseHeight + 2 * original.Line),
+                "classic map center, skill rows and alerts retain their original coordinates");
+            var compact = Styled(RadarStyle.Compact, size);
+            check(Close(compact.Width, MathF.Max(11.5f * em, 2 * original.Radius + 1.2f * em)) &&
+                Close(compact.BaseHeight + compact.Line, original.BaseHeight) &&
+                Close(compact.BaseHeight - Styled(RadarStyle.Compact, size, false).BaseHeight, compact.Line),
+                "compact reserves one skill row and enough width for text");
+            foreach (var style in new[] { RadarStyle.Side, RadarStyle.Compact })
+            foreach (var watch in new[] { false, true })
+            {
+                var layout = Styled(style, size, watch);
+                var side = style == RadarStyle.Side;
+                var rows = (watch ? (side ? 2 : 1) : 0) + 2;
+                var height = layout.Height(true, true);
+                check(layout.Style == style && layout.Radius == original.Radius &&
+                    layout.Center.X >= 5.25f * em && layout.Center.X - layout.Radius >= .5f * em &&
+                    layout.Center.Y - layout.Radius >= 1.8f * em &&
+                    layout.Center.Y + layout.Radius + .32f * em <= layout.Height(false, false),
+                    "header and retreat arrow fit the draggable map at every zoom");
+                check(Close(layout.InfoX + layout.InfoWidth, layout.Width) && layout.InfoY >= .4f * em &&
+                    layout.InfoY + rows * layout.Line <= height - .4f * em,
+                    "visible bounds contain skill text and both alerts");
+                if (side)
+                    check(layout.InfoX > 2 * layout.Center.X && layout.InfoWidth >= 12 * em &&
+                        Close(layout.InfoY * 2 + rows * layout.Line, height) &&
+                        height == layout.Height(false, false) && height == layout.Height(true, false),
+                        "side text beside the map stays centered in a fixed drag area");
+                else
+                    check(layout.InfoX == 0 && layout.InfoY >= layout.Center.Y + layout.Radius + .4f * em &&
+                        Close(height - layout.Height(false, true), layout.Line) &&
+                        Close(height - layout.Height(false, false), 2 * layout.Line),
+                        "compact text clears the circle and only visible alerts extend the drag area");
+                check(Near(layout.Origin(100, 100) + new Vector2(layout.Width, height), offset + area - new Vector2(em)),
+                    "reserved alert space sets the bottom anchor without moving the radar");
+                var tiny = new Vector2(110, 70);
+                var tight = Styled(style, size, watch, viewport: tiny);
+                var target = offset - tight.Center - tiny;
+                var percent = tight.Percentages(target, prior);
+                check(tight.Travel.X > 0 && tight.Travel.Y > 0 &&
+                    Near(tight.Origin(percent.X, percent.Y), target) &&
+                    Near(tight.Origin(50, 50) + new Vector2(layout.Width, height) / 2, offset + tiny / 2),
+                    "both styles can leave a tiny viewport and be recentered");
+            }
+        }
     }
 }

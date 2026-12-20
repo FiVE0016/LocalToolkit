@@ -99,6 +99,8 @@ for (var round = 0; round < 2; ++round)
     using var source = File.OpenRead(paths[1]);
     var wrath = loader.LoadFromStream(source);
     WrathModeTests.Run(wrath, kit, Read, Check);
+    RaiseWrathTests.Run(wrath, kit, Check);
+    TankHealWrathTests.Run(wrath, kit, Read, Check);
     // Bind the resolver against this load only. Do not install Wrath hooks or call its delegates.
     var replacer = RuntimeHelpers.GetUninitializedObject(wrath.GetType("WrathCombo.Core.ActionReplacer", true)!);
     Check(resolver.IsInstanceOfType(bind.Invoke(null, [wrath, replacer])), $"Wrath resolver binding round {round + 1}");

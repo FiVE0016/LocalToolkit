@@ -13,7 +13,8 @@ internal sealed unsafe partial class PvpCombatModule
     {
         if (!Awareness.Active || ShouldAvoidEngage || f.Nearest == null) return false;
         var cfg = Preferences.Current;
-        var prefer = cfg.PvpPreferSelected && f.Visible != 0;
+        var prefer = f.SelectedEnemy != null && Edge(f.Player, f.SelectedEnemy) <= 25 &&
+            (!cfg.PvpAvoidGuarded || !HasActiveGuard(f.SelectedEnemy));
         foreach (var target in Awareness.Contacts)
         {
             if (!target.Enemy || prefer && target.Id != (uint)f.Visible ||

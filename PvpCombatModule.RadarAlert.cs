@@ -35,13 +35,14 @@ internal sealed unsafe partial class PvpCombatModule
         return result == 0 || result == 565 && GroundLineClear(player.Position, enemy.Position);
     }
 
-    internal bool TryRadarSound()
+    internal bool TryRadarSound(int soundId)
     {
         try
         {
-            if (disposed || framework == null || framework.IsFrameworkUnloading || client?.IsLoggedIn != true ||
+            if (soundId is < 1 or > Configuration.RadarSoundCount ||
+                disposed || framework == null || framework.IsFrameworkUnloading || client?.IsLoggedIn != true ||
                 UIGlobals.MemberFunctionPointers.PlaySoundEffect == null) return false;
-            UIGlobals.PlayChatSoundEffect((uint)Preferences.Current.PvpRadarSoundId);
+            UIGlobals.PlayChatSoundEffect((uint)soundId);
             return true;
         }
         catch (Exception) { return false; }

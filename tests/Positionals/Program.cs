@@ -95,8 +95,14 @@ var rotations = context.LoadFromAssemblyPath(Path.Combine(paths[1], "BossMod.Aut
 var toolkit = context.LoadFromAssemblyPath(paths[2]);
 var beforeAi = checks;
 BossAiTests.Run(boss, rotations, toolkit, Check);
+RaiseBossModTests.Run(boss, rotations, toolkit, Check);
 Console.WriteLine($"OK {checks - beforeAi} BossMod AI checks");
+var beforeReject = checks;
+BossRejectTests.Run(boss, toolkit, Check);
+Console.WriteLine($"OK {checks - beforeReject} BossMod action rejection checks");
 var goalTests = new BossGoalFixture(boss, rotations, toolkit);
 var policyCount = checks;
 goalTests.Run(Check);
+TankHealBossTests.Run(boss, rotations, toolkit, Check);
+TankBusterHintTests.Run(boss, toolkit, Check);
 Console.WriteLine($"OK {checks - policyCount} goal checks on BossMod {boss.GetName().Version} / LocalToolkit {toolkit.GetName().Version}");

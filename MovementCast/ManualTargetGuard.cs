@@ -133,6 +133,9 @@ internal sealed unsafe class ManualTargetGuard : IDisposable
         if (row is not { } action || !NeedsObject(action))
             return requested;
 
+        if (partySupport?.KeepAllianceHealRecipient(action, requested, lockId) == true)
+            return requested;
+
         if (partySupport?.Active(lockId) == true)
         {
             var routed = partySupport.Route(action, requested, lockId);

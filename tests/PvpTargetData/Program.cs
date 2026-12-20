@@ -47,7 +47,16 @@ var jobs = game.Excel.GetSheet<ClassJob>().Where(job => job.PvPActionSortRow != 
 var menus = game.Excel.GetSubrowSheet<PvPActionSort>();
 var pvp = actions.Where(row => row.IsPvP).ToArray();
 var checks = 0;
-PartySupportDataTests.Run(kit, actions, statuses, Check);
+CheckRotationRanges();
+PartySupportDataTests.Run(kit, actions, statuses, game.Excel.GetSheet<ContentFinderCondition>(), Check);
+var attackCircle = kit.GetType("LocalToolkit.WrathTankTargetAdapter", true)!
+    .GetMethod("IsOffensiveCircle", Static)!.CreateDelegate<Func<GameAction, bool>>();
+foreach (uint id in new uint[] { 7381, 41, 3621, 16141, 139, 24297, 25866, 3639 })
+    Check(attackCircle(actions.GetRow(id)), $"HP floor checks offensive circle {id}");
+foreach (uint id in new uint[] { 7535, 124, 133, 16160, 188, 11406, 18318, 23272, 7439 })
+    Check(!attackCircle(actions.GetRow(id)), $"HP floor preserves healing, mitigation or support {id}");
+Check(actions.GetRow(7533) is { IsPvP: false, CanTargetHostile: true, AttackType.RowId: 0 } provoke &&
+    provoke.Name.ExtractText() == "挑衅", "non-damaging PvE Provoke");
 void Check(bool ok, string label)
 {
     if (!ok) throw new InvalidOperationException("FAIL " + label);
@@ -55,6 +64,32 @@ void Check(bool ok, string label)
 }
 
 Check(jobs.Length >= 21, "missing PvP jobs");
+var impactType = kit.GetType("LocalToolkit.PvpGuardImpact", true)!;
+var costly = impactType.GetMethod("Reserve", Static)!.CreateDelegate<Func<uint, bool>>();
+var reportable = impactType.GetMethod("Valuable", Static)!.CreateDelegate<Func<uint, bool>>();
+var piercesGuard = kit.GetType("LocalToolkit.PvpMitigation", true)!.GetMethod("PiercesGuard", Static)!
+    .CreateDelegate<Func<uint, bool>>();
+var guardDescriptions = game.Excel.GetSheet<ActionTransient>();
+var piercingCount = 0;
+foreach (var row in pvp)
+{
+    var description = guardDescriptions.GetRowOrDefault(row.RowId)?.Description.ExtractText() ?? "";
+    var wholeAction = description.Contains("该技能不受防御的效果影响", StringComparison.Ordinal);
+    Check(piercesGuard(row.RowId) == wholeAction, $"CN whole-action Guard piercing {row.RowId}");
+    if (!wholeAction) continue;
+    ++piercingCount;
+    Check(!costly(row.RowId), $"No Guard history required for {row.RowId}");
+}
+Check(piercingCount == 20, "Check the CN piercing action list for game changes");
+var classified = actions.Where(row => costly(row.RowId) || reportable(row.RowId)).ToArray();
+Check(classified.Length >= 157 && classified.All(row => row.IsPvP), "Only CN PvP actions enter burst screening");
+foreach (var job in jobs)
+    Check(!costly(basicAttack(job.RowId)) && classified.Any(row => row.ClassJob.RowId == job.RowId),
+        $"Guard checks cover {job.RowId} and leave its ordinary opener available");
+Check(actions.GetRow(29054) is { IsPvP: true, Recast100ms: 300 } &&
+    actions.GetRow(29054).Name.ExtractText() == "防御", "Guard recast is 30 seconds");
+Check(statuses.GetRow(3206).Name.ExtractText() == "斩首令" && statuses.GetRow(1323).Name.ExtractText() == "野火",
+    "Detonations use the victim's mark from the caster");
 HotbarIconTests.Run(kit, Check);
 var guarded = kit.GetType("LocalToolkit.PvpGuardPolicy", true)!;
 var skipGuarded = guarded.GetMethod("Skip", Static)!.CreateDelegate<GuardedEnemyCheck>();
@@ -490,6 +525,104 @@ Check(basicAttack(0) == 0 && basicAttack(36) == 0, "unknown and limited jobs");
 CheckFullRotation();
 Console.WriteLine($"Passed {checks} PvP data checks for {jobs.Length} jobs and {pvp.Length} PvP actions.");
 
+void CheckAstrologian(Dictionary<uint, HashSet<uint>> replacements, Func<uint, uint> parent,
+    Func<uint, bool> placeholder)
+{
+    Check(basicAttack(33) == 29242 && placeholder(29245), "AST opener and Double Cast button");
+    // Recast is in tenths of a second. Base spells use group 58 directly or
+    // as a second group. All three instant copies spend the same two charges.
+    (uint Id, uint Button, uint Category, int Range, int Radius, int Recast, int Group, int Extra, int Charges)[] skills =
+    [
+        (29242, 29242,  2, 25,  0,  25, 58,  0, 0),
+        (29243, 29243,  2, 30,  0, 120,  8, 58, 2),
+        (29244, 29244,  2, 25,  8, 160,  1, 58, 0),
+        (29245, 29245,  4,  0,  0, 120,  2, 71, 2),
+        (29246, 29245,  4, 25,  0, 120,  2, 71, 2),
+        (29247, 29245,  4, 30,  0, 120,  2, 71, 2),
+        (29248, 29245,  4, 25,  8, 120,  2, 71, 2),
+        (29253, 29253,  2,  0, 20, 300,  5, 58, 0),
+        (29254, 29253,  4,  0, 20,  10,  6,  0, 0),
+        (29255, 29255, 15,  0, 15, 100,  7,  0, 0),
+        (41508, 29255,  4, 25,  5,  10, 10,  0, 0),
+        (41503, 41503,  4,  0,  0, 200,  3,  0, 0),
+        (41504, 41503,  4,  0, 20,  10,  4,  0, 0),
+        (41505, 41503,  4,  0, 20,  10,  4,  0, 0),
+        (41506, 41506,  4,  0,  0, 240, 11,  0, 0),
+        (41507, 41506,  4, 30,  0,  10,  9,  0, 0),
+        (43255, 43259,  2, 30,  0,  25, 58,  0, 0),
+        (43256, 43259,  2,  0, 15, 300, 26, 58, 0),
+        (43257, 43259,  4, 25, 10, 450, 26,  0, 0),
+    ];
+    foreach (var (id, button, category, range, radius, recast, group, extra, charges) in skills)
+    {
+        var row = actions.GetRow(id);
+        var role = button == slot.RowId;
+        Check(row.IsPvP && row.IsRoleAction == role && row.ActionCategory.RowId == category &&
+              (role ? matchesRole(row.ClassJobCategory.Value, 33) : row.ClassJob.RowId == 33) &&
+              row.IsPlayerAction == (button == id), $"AST job and action category {id}");
+        Check(parent(id) == button && placeholder(id) == (id == 29245) &&
+              (role || button == id || replacements.TryGetValue(button, out var children) && children.Contains(id)),
+            $"AST adjusted button {button} -> {id}");
+        Check(row.Cast100ms == (id == 29242 ? 15 : 0) && row.Recast100ms == recast &&
+              row.CooldownGroup == group && row.AdditionalCooldownGroup == extra && row.MaxCharges == charges,
+            $"AST cast, recast and charges {id}");
+        var hostile = id is 29242 or 29244 or 29246 or 29248 or 41508 or 43257;
+        var ally = id is 29243 or 29247 or 43255;
+        Check(row.CanTargetHostile == hostile && row.CanTargetSelf == (!hostile && id is not (29245 or 41507)) &&
+              row.CanTargetParty == ally && row.CanTargetAlly == ally && row.CanTargetAlliance == ally &&
+              row.TargetArea == (id == 41507) && row.AffectsPosition == (id is 41506 or 41507) &&
+              row.Range == range && row.EffectRange == radius && row.RequiresLineOfSight == (id is not (29254 or 43256)),
+            $"AST target flags and range {id}");
+    }
+    Check(actions.GetRow(29255) is { PrimaryCostType: 14, PrimaryCostValue: 1 } &&
+          actions.GetRow(43255) is { PrimaryCostType: 51, PrimaryCostValue: 2000 }, "AST gauge and MP costs");
+    foreach (var (id, ready, name) in new[] { (41504u, 4328u, "王冠之贵妇"), (41505u, 4329u, "王冠之领主"),
+        (41507u, 4331u, "逆行预备"), (41508u, 4332u, "神谕预备") })
+    {
+        StatusRow(ready, name, 1);
+        var row = actions.GetRow(id);
+        Check(row.PrimaryCostType == 10 && row.PrimaryCostValue == ready && row.ActionProcStatus.Value.Status.RowId == ready,
+            $"AST required status {id} -> {ready}");
+    }
+    StatusRow(3099, "吉星相位（日）", 1);
+    StatusRow(3100, "吉星相位（夜）", 1);
+    StatusRow(3104, "大宇宙", 1);
+    StatusRow(3105, "星河漫天", 1);
+    StatusRow(3106, "满天星光", 2);
+    StatusRow(4330, "本轮", 1);
+    StatusRow(4481, "坚石肤", 1);
+}
+
+void CheckRotationRanges()
+{
+    // The two instance helpers depend only on the current pass and whether a
+    // separately routed manual button is being evaluated. No game services.
+    const BindingFlags fields = BindingFlags.Instance | BindingFlags.NonPublic;
+    var type = kit.GetType("LocalToolkit.PvpCombatModule", true)!;
+    var module = System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(type);
+    var offset = type.GetField("rotationOffset", fields)!;
+    var manual = type.GetField("routing", fields)!;
+    var range = type.GetMethod("RotationRange", fields)!.CreateDelegate<Func<int, int>>(module);
+    var probe = type.GetMethod("ProbeRange", fields)!.CreateDelegate<Func<int, int>>(module);
+    foreach (var shift in new[] { 4, -2, -12, 0, 7 })
+    {
+        offset.SetValue(module, shift);
+        foreach (var row in pvp)
+        {
+            int actual = row.Range;
+            int expected = actual > 0 ? Math.Max(1, actual + shift) : actual;
+            Check(range(actual) == expected, $"PvP search {row.RowId} with {shift} m");
+            if (actual > 0)
+                Check(probe(actual) == (shift == 0 ? actual + 1 : expected),
+                    $"PvP candidate boundary {row.RowId} with {shift} m");
+        }
+        manual.SetValue(module, true);
+        Check(range(25) == 25 && probe(25) == 26, "manual routing retains original range and probe tolerance");
+        manual.SetValue(module, false);
+        Check(range(25) == 25 + shift, "automatic range restored after manual routing");
+    }
+}
+
 // Static reachability only. A button in the menu is not proof of a successful
 // cast, and a non-assignable action can still be an important live replacement.
 void CheckFullRotation()
@@ -521,6 +654,7 @@ void CheckFullRotation()
         foreach (var child in entry.ReplaceActions)
             if (child.RowId != 0) children.Add(child.RowId);
     }
+    CheckAstrologian(replacements, parent, placeholder);
     // CN ActionTransient describes these changes outside ReplaceAction. NIN
     // and VPR transform the combo button. For DNC the menu and the adjusted
     // button use different IDs for the same finisher (29423 and 29470).
@@ -622,6 +756,15 @@ void CheckFullRotation()
             if (!row.IsRoleAction && !shared.Contains(n)) jobCoverage.Add(n);
         }
         covered.UnionWith(jobCoverage);
+        var friendlyRoles = rows.Values.Where(a => a.IsRoleAction && a.CanTargetParty &&
+            matchesRole(a.ClassJobCategory.Value, id)).Select(a => a.RowId);
+        foreach (var action in jobCoverage.Concat(friendlyRoles))
+        {
+            var candidate = rows[action];
+            if (!candidate.CanTargetParty || candidate.TargetArea || effects.Contains(action)) continue;
+            if (action == 41498 && limits(id).Contains(action) && candidate.CanTargetHostile) continue;
+            Check(support(id).Contains(action), $"{code} selected ally route {Describe(action)}");
+        }
         var missing = menu.Except(jobCoverage).ToArray();
         if (missing.Length > 0) errors.Add($"{code} missing {ListIds(missing)}");
     }

@@ -41,7 +41,7 @@ internal sealed unsafe partial class PvpCombatModule
         foreach (var obj in objects.CharacterManagerObjects)
         {
             if (obj is not IPlayerCharacter { IsDead: false, IsTargetable: true, CurrentHp: > 0 } pc ||
-                pc.GameObjectId == warriorOwner) continue;
+                pc.GameObjectId == warriorOwner || !IsDuelOpponent(pc.EntityId)) continue;
             var delta = pc.Position - origin;
             if (delta.LengthSquared() <= 14 * 14)
                 warriorLatest[pc.GameObjectId] = Math.Max(0, delta.Length() - pc.HitboxRadius);
@@ -60,8 +60,7 @@ internal sealed unsafe partial class PvpCombatModule
     private bool TryWarriorLimit(ActionManager* manager, IPlayerCharacter player, ulong visible, long now, out Plan plan)
     {
         plan = default;
-        if (!Preferences.Current.PvpWarriorLimit || !client.IsPvPExcludingDen ||
-            client.TerritoryType == PvpTargetPolicy.Den || now < nextScream ||
+        if (!Preferences.Current.PvpWarriorLimit || !InPvpFight || now < nextScream ||
             (rejectedAction == War.Scream && now < retryRejected) ||
             LimitBreakController.Addresses.Instance.Value == 0) return false;
         var gauge = LimitBreakController.Instance();
@@ -78,14 +77,14 @@ internal sealed unsafe partial class PvpCombatModule
         if (enemy == null) return false;
         var edge = Math.Max(0, Vector3.Distance(player.Position, enemy.Position) -
             player.HitboxRadius - enemy.HitboxRadius);
-        var target = statuses[..CopyStatuses(enemy, statuses)];
+        var target = statuses[..CopyEnemyStatuses(enemy, statuses)];
         var guard = target.Contains(3054u) || target.Contains(3673u);
         var aim = enemy.Position - player.Position;
         var multiple = false;
         foreach (var other in nearby)
             if (other.Id != enemy.GameObjectId && War.InSector(new(aim.X, aim.Z), other.Offset))
             { multiple = true; break; }
-        if (!War.UseScream(edge, guard, multiple ? 2 : 1, player.CurrentHp, player.MaxHp))
+        if (!War.UseScream(edge, guard, multiple ? 2 : 1, player.CurrentHp, player.MaxHp, ActiveOffset))
         {
             if (Preferences.Current.PvpPreferSelected && enemy.GameObjectId == visible) return false;
             enemy = Choose(player, row, visible, false, radius: 5, probe: true, screamContacts: nearby);
@@ -94,7 +93,8 @@ internal sealed unsafe partial class PvpCombatModule
         if (!AllSkills && !War.Known(resolver!.Recommend(enemy)) ||
             manager->GetActionStatus(ActionType.Action, War.Scream, enemy.GameObjectId) is not (0 or 565) ||
             Choose(player, row, visible, true, only: enemy.GameObjectId) == null ||
-            manager->GetActionStatus(ActionType.Action, War.Scream, enemy.GameObjectId) != 0) return false;
+            manager->GetActionStatus(ActionType.Action, War.Scream, enemy.GameObjectId) != 0 ||
+            !DuelTargetValid(enemy.GameObjectId)) return false;
         plan = new(War.Scream, enemy.GameObjectId, enemy.GameObjectId);
         return true;
     }
@@ -108,11 +108,12 @@ internal sealed unsafe partial class PvpCombatModule
         foreach (var obj in objects.CharacterManagerObjects)
         {
             if (obj is not IPlayerCharacter { IsTargetable: true, IsDead: false, Address: not 0, CurrentHp: > 0 } enemy ||
-                enemy.GameObjectId is 0 or 0xE0000000 || enemy.GameObjectId == player.GameObjectId) continue;
+                enemy.GameObjectId is 0 or 0xE0000000 || enemy.GameObjectId == player.GameObjectId ||
+                !IsDuelOpponent(enemy.EntityId)) continue;
             var delta = enemy.Position - origin;
             if (!(delta.LengthSquared() <= 144) ||
                 !ActionManager.CanUseActionOnTarget(War.Scream, (GameObject*)enemy.Address)) continue;
-            var effects = other[..CopyStatuses(enemy, other)];
+            var effects = other[..CopyEnemyStatuses(enemy, other)];
             if (effects.Contains(3021u) || effects.Contains(War.Release) ||
                 PvpMitigation.DamageTaken(War.Scream, effects, self) <= 0 || !InPvpSight(enemy)) continue;
             contacts[count++] = new(enemy.GameObjectId, new(delta.X, delta.Z),
@@ -124,10 +125,9 @@ internal sealed unsafe partial class PvpCombatModule
 
     private bool TryWarriorAbilities(ActionManager* manager, IPlayerCharacter player, ulong visible, long now)
     {
-        if (!client.IsPvPExcludingDen || client.TerritoryType == PvpTargetPolicy.Den ||
-            resolver?.WarriorEnabled() != true) return false;
+        if (!InPvpFight || resolver?.WarriorEnabled() != true) return false;
         var config = Preferences.Current;
-        var role = config.PvpAutoRole ? manager->GetAdjustedActionId(PvpAbilityPolicy.RoleSlot) : 0;
+        var role = config.PvpAutoRole && !InDuel ? manager->GetAdjustedActionId(PvpAbilityPolicy.RoleSlot) : 0;
         if (role == War.Rampart && PvpAbilityPolicy.RoleSelf(role, player.CurrentHp, player.MaxHp) &&
             !player.StatusList.Any(s => s.StatusId == 4168) && TrySupplement(manager, player, role, now)) return true;
         var gcd = GcdRemaining(manager);

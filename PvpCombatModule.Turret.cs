@@ -43,7 +43,7 @@ internal sealed unsafe partial class PvpCombatModule
         foreach (var actor in objects.CharacterManagerObjects)
         {
             if (actor is not IPlayerCharacter { IsDead: false, IsTargetable: true, CurrentHp: > 0 } pc ||
-                pc.GameObjectId == turretOwner) continue;
+                pc.GameObjectId == turretOwner || !IsDuelOpponent(pc.EntityId)) continue;
             var position = pc.Position;
             if (Vector3.DistanceSquared(origin, position) <= 36 * 36)
                 turretLatest[pc.GameObjectId] = position;
@@ -79,6 +79,7 @@ internal sealed unsafe partial class PvpCombatModule
     private IBattleChara? TurretCandidate(IPlayerCharacter player, ulong visible, long now)
     {
         var origin = player.Position;
+        var placement = Math.Min(Tower.Range, RotationRange(Tower.Range));
         var prefer = Preferences.Current.PvpPreferSelected;
         PvpTargetPolicy.Rank best = default;
         IBattleChara? selected = null;
@@ -86,7 +87,7 @@ internal sealed unsafe partial class PvpCombatModule
         {
             if (obj is not IPlayerCharacter { IsDead: false, IsTargetable: true, CurrentHp: > 0, Address: not 0 } enemy ||
                 enemy.GameObjectId is 0 or 0xE0000000 || enemy.GameObjectId == player.GameObjectId ||
-                !Tower.InSample(origin, enemy.Position) ||
+                !IsDuelOpponent(enemy.EntityId) || !Tower.InSample(origin, enemy.Position, placement) ||
                 !ActionManager.CanUseActionOnTarget(Mch.Basic, (GameObject*)enemy.Address)) continue;
             var rank = new PvpTargetPolicy.Rank(MachinistHp(player, enemy, Mch.Turret), enemy.GameObjectId == visible,
                 Vector3.Distance(origin, enemy.Position), enemy.GameObjectId, focus.Count(now, enemy.EntityId));
@@ -97,7 +98,7 @@ internal sealed unsafe partial class PvpCombatModule
         return selected;
     }
 
-    private bool TryTurretPoint(IPlayerCharacter player, IBattleChara enemy, long now, out Vector3 point)
+    private bool TryTurretPoint(IPlayerCharacter player, IBattleChara enemy, long now, bool selected, out Vector3 point)
     {
         point = default;
         if (now < nextTurretSearch || !InPvpSight(enemy) ||
@@ -105,6 +106,7 @@ internal sealed unsafe partial class PvpCombatModule
         nextTurretSearch = now + 300;
         SampleTurretMovement(player, now);
         var origin = player.Position;
+        var placement = Math.Min(Tower.Range, RotationRange(Tower.Range));
         var zone = client.TerritoryType;
         var primary = enemy.GameObjectId;
         // Bound both the visibility probes and the pairwise search in Frontline.
@@ -116,10 +118,10 @@ internal sealed unsafe partial class PvpCombatModule
         {
             if (actor is not IBattleChara { IsTargetable: true, IsDead: false, Address: not 0, CurrentHp: > 0 } other ||
                 other.GameObjectId is 0 or 0xE0000000 || other.GameObjectId == turretOwner ||
-                !PvpTargetPolicy.Eligible(zone, other is IPlayerCharacter, other is IBattleNpc npc ? npc.NameId : 0))
+                !EligibleEnemy(zone, other))
                 continue;
             var pos = other.Position;
-            if (!Tower.InSample(origin, pos)) continue;
+            if (!Tower.InSample(origin, pos, placement)) continue;
             if (!ActionManager.CanUseActionOnTarget(Mch.Basic, (GameObject*)other.Address))
             {
                 if (friends < allies.Length && other is IPlayerCharacter && Mch.TurretReach(origin, pos))
@@ -137,10 +139,12 @@ internal sealed unsafe partial class PvpCombatModule
             foes[count++] = new(pos, velocity, chosen);
         }
         Vector3? objective = TryCrystalPosition(out var crystal) ? crystal : null;
-        if (!Tower.TryPick(origin, foes[..count], allies[..friends], objective, out var aim) ||
-            !TryPvpGround(origin, aim, 25, out point)) return false;
+        var requirePrimary = selected || Preferences.Current.PvpBurstAfterGuard;
+        if (!Tower.TryPick(origin, foes[..count], allies[..friends], objective, out var aim, requirePrimary, placement) ||
+            !TryPvpGround(origin, aim, placement, out point)) return false;
         foreach (var foe in foes[..count])
-            if (Tower.Covers(point, foe.Position) && GroundLineClear(point, foe.Position))
+            if ((!requirePrimary || foe.Primary) &&
+                Tower.Covers(point, foe.Position) && GroundLineClear(point, foe.Position))
                 return Mch.TurretReach(player.Position, point);
         return false;
     }

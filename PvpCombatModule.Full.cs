@@ -10,13 +10,14 @@ using Full = LocalToolkit.PvpFullRotation;
 using War = LocalToolkit.PvpWarriorPolicy;
 using Mch = LocalToolkit.PvpMachinistPolicy;
 using Smn = LocalToolkit.PvpSummonerPolicy;
+using Ast = LocalToolkit.PvpAstrologianPolicy;
 
 namespace LocalToolkit;
 
 internal sealed unsafe partial class PvpCombatModule
 {
     private bool AllSkills => RotationEnabled && Full.Enabled(RotationEnabled, Preferences.Current.PvpAllSkills,
-        client.IsPvPExcludingDen, client.TerritoryType, completed);
+        client.IsPvPExcludingDen, client.TerritoryType, completed, InDuel);
     private uint fullJob;
     private long nextMove, nextSupport, fullReadyAt, lastBasicInput, lastReserve;
     private Vector3 returnPoint;
@@ -47,12 +48,20 @@ internal sealed unsafe partial class PvpCombatModule
 
     private static float Edge(IBattleChara a, IBattleChara b) =>
         Math.Max(0, Vector3.Distance(a.Position, b.Position) - a.HitboxRadius - b.HitboxRadius);
+
+    // An enemy visible only in the expanded search band must not suppress a
+    // valid execution or travel action unless the opener can actually reach it.
+    private bool InBasicReach(IPlayerCharacter player, IPlayerCharacter enemy, Skill basic, float edge) =>
+        edge <= RotationRange(basic.Range) && (edge <= basic.Range ||
+            ActionManager.GetActionInRangeOrLoS(basic.RowId, (GameObject*)player.Address, (GameObject*)enemy.Address) == 0);
+
     private static int Health(IBattleChara a) => a.CurrentHp == 0 || a.MaxHp == 0 ? 0 :
         (int)Math.Clamp(a.CurrentHp * 100UL / a.MaxHp, 1UL, 100UL);
 
     private readonly record struct Field(IPlayerCharacter Player, ulong Visible, long Now, bool Combat,
         uint Job, uint ZoneUse, uint Role, float Gcd, int Hp, IPlayerCharacter? Nearest, float Distance,
-        int Enemies, int Hurt, bool FullGauge, uint LowHp, IPlayerCharacter? OpenTarget);
+        int Enemies, int Hurt, bool FullGauge, uint LowHp, IPlayerCharacter? OpenTarget, Ast.Group Group,
+        IPlayerCharacter? SelectedEnemy, IPlayerCharacter? SelectedAlly);
 
     private Field ScanField(ActionManager* manager, IPlayerCharacter player, ulong visible, long now, bool combat)
     {
@@ -60,34 +69,46 @@ internal sealed unsafe partial class PvpCombatModule
         var basic = PvpTargetPolicy.BasicAttack(job);
         var use = data.GetExcelSheet<Lumina.Excel.Sheets.TerritoryType>()
             .GetRowOrDefault(client.TerritoryType)?.TerritoryIntendedUse.RowId ?? 0;
-        var role = use is 18 or 39 && Preferences.Current.PvpAutoRole
+        var role = !InDuel && use is 18 or 39 && Preferences.Current.PvpAutoRole
             ? manager->GetAdjustedActionId(PvpAbilityPolicy.RoleSlot) : 0;
         var count = 0;
+        var enemies20 = 0;
         var lowHp = uint.MaxValue;
         float closest = float.PositiveInfinity;
         // A guarding opponent still counts for danger, support, Guard breaks and movement.
         // Keep a second contact for offensive circles and ground placement.
         var avoidGuarded = Preferences.Current.PvpAvoidGuarded;
         var openDistance = float.PositiveInfinity;
-        IPlayerCharacter? nearest = null, openTarget = null;
+        IPlayerCharacter? nearest = null, openTarget = null, selectedEnemy = null;
+        var prefer = Preferences.Current.PvpPreferSelected;
+        // Keep the full defensive picture even with a negative preference.
+        var scanRange = Math.Max(50, RotationRange(50));
+        var executeRange = ProbeRange(40);
         foreach (var obj in objects.CharacterManagerObjects)
         {
             if (obj is not IPlayerCharacter { IsDead: false, IsTargetable: true, CurrentHp: > 0, Address: not 0 } enemy ||
-                enemy.GameObjectId is 0 or 0xE0000000 || enemy.GameObjectId == player.GameObjectId) continue;
+                enemy.GameObjectId is 0 or 0xE0000000 || enemy.GameObjectId == player.GameObjectId ||
+                !IsDuelOpponent(enemy.EntityId)) continue;
             var edge = Edge(player, enemy);
-            if (!(edge <= 50) || !ActionManager.CanUseActionOnTarget(basic, (GameObject*)enemy.Address)) continue;
+            if (!(edge <= scanRange) || !ActionManager.CanUseActionOnTarget(basic, (GameObject*)enemy.Address)) continue;
             if (edge <= 15) ++count;
-            if (edge <= 41) lowHp = Math.Min(lowHp, enemy.CurrentHp);
-            if (edge >= openDistance) continue;
+            if (job == Ast.Job && Vector3.Distance(player.Position, enemy.Position) <= 20 + enemy.HitboxRadius)
+                ++enemies20;
+            if (edge <= executeRange) lowHp = Math.Min(lowHp, enemy.CurrentHp);
+            var selected = PvpTargetPolicy.Preferred(prefer, visible, enemy.GameObjectId);
+            if (!selected && edge >= openDistance) continue;
             var guarded = avoidGuarded && HasActiveGuard(enemy);
-            if ((guarded && edge >= closest) || !InPvpSight(enemy)) continue;
+            if ((!selected && guarded && edge >= closest) || !InPvpSight(enemy)) continue;
+            if (selected) selectedEnemy = enemy;
             if (edge < closest) (nearest, closest) = (enemy, edge);
-            if (!guarded) (openTarget, openDistance) = (enemy, edge);
+            if (!guarded && edge < openDistance) (openTarget, openDistance) = (enemy, edge);
         }
         var gauge = LimitBreakController.Addresses.Instance.Value == 0 ? null : LimitBreakController.Instance();
+        var group = job == Ast.Job ? AstGroup(player, enemies20) : default;
         return new(player, visible, now, combat, job, use, role, GcdRemaining(manager), Health(player),
-            nearest, closest, count, HurtParty(player, 25), gauge != null && gauge->BarUnits > 0 &&
-            gauge->CurrentUnits == gauge->BarUnits, lowHp, openTarget);
+            nearest, closest, count, job == Ast.Job ? group.Hurt15 : HurtParty(player, 25),
+            gauge != null && gauge->BarUnits > 0 && gauge->CurrentUnits == gauge->BarUnits, lowHp, openTarget, group,
+            selectedEnemy, selectedEnemy == null ? SelectedAlly(player, visible) : null);
     }
 
     // Independent of the virtual button and of which Wrath presets are enabled.
@@ -117,9 +138,25 @@ internal sealed unsafe partial class PvpCombatModule
         if (job == Mch.Job && cfg.PvpMachinistAllAttacks && f.FullGauge &&
             TryMachinistLimit(manager, player, visible, now, out var spite) && SendFull(manager, f, spite)) return;
         if (waitingForTurn) return;
-        if ((combat || cfg.PvpSmartLimit && f.FullGauge && HasBurstTarget(f, true)) &&
+        var support = PvpHealerSupport.Actions(job);
+        var aid = job == Ast.Job ? SelectSupport(manager, f, self, support) : default;
+        if (aid.Action != 0 && Ast.BeforeLimit(aid.Priority) && SendSupport(manager, f, aid)) return;
+        if ((combat || job == Ast.Job && self.Contains(4332u) || cfg.PvpSmartLimit && f.FullGauge && HasBurstTarget(f, true)) &&
             TryLimits(manager, f, self)) return;
-        if (TrySupport(manager, f, self)) return;
+        if (job == Ast.Job)
+        {
+            if (aid.Action != 0 && !Ast.BeforeLimit(aid.Priority) && SendSupport(manager, f, aid)) return;
+        }
+        else
+        {
+            // Keep each other job's original order. A failed final check on one
+            // button must still let the next support action compete this tick.
+            for (var i = 0; i < support.Length; ++i)
+            {
+                aid = SelectSupport(manager, f, self, support.Slice(i, 1));
+                if (aid.Action != 0 && SendSupport(manager, f, aid)) return;
+            }
+        }
         if (f.Nearest != null)
         {
             Span<uint> buttons = stackalloc uint[17];
@@ -137,20 +174,23 @@ internal sealed unsafe partial class PvpCombatModule
                 return;
             }
         }
-        var attackRange = data.GetExcelSheet<Skill>().GetRow(PvpTargetPolicy.BasicAttack(job)).Range;
-        if (f.Nearest != null && f.OpenTarget == null && cfg.PvpAvoidGuarded && f.Distance <= attackRange)
+        var basic = data.GetExcelSheet<Skill>().GetRow(PvpTargetPolicy.BasicAttack(job));
+        var attackRange = RotationRange(basic.Range);
+        var close = f.Nearest != null && InBasicReach(player, f.Nearest, basic, f.Distance);
+        if (close && f.OpenTarget == null && cfg.PvpAvoidGuarded)
         {
             diagnostics.Wait(RotationCheck.Immune);
             state = "敌人正在防御，等待破防、可斩杀技能或其他目标。";
             return;
         }
-        var close = f.Distance <= attackRange;
         if (!close && TrySealRockMount(manager, player, now)) return;
         if (!close && (combat && TrySpeedStar(manager, player, false, now) || TrySprint(manager, player, now))) return;
         diagnostics.Wait(close ? f.Gcd > 0 ? RotationCheck.Gcd : RotationCheck.Skill :
             f.Nearest == null ? f.Enemies > 0 ? RotationCheck.Obstructed : RotationCheck.NoEnemy : RotationCheck.Distant);
         state = close ? f.Gcd > 0 ? "全职业循环中，等待公共冷却或可用能力技。" : "全职业循环中，复查技能和目标状态。" :
-            f.Nearest == null ? "等待射程及视线内的敌人。" : $"最近敌人约 {f.Distance:F1} 米，等待可用远程技能或位移。";
+            f.Nearest == null ? "等待射程及视线内的敌人。" :
+            f.Distance <= attackRange ? $"最近敌人约 {f.Distance:F1} 米，已进入搜索范围，基础攻击尚不可用。" :
+            $"最近敌人约 {f.Distance:F1} 米，等待可用远程技能或位移。";
     }
 
     private bool SendFull(ActionManager* manager, Field f, Plan plan)
@@ -197,7 +237,9 @@ internal sealed unsafe partial class PvpCombatModule
             return f.Combat && (f.Distance <= 25 || !AutoMount) && TrySpeedStar(manager, f.Player, true, f.Now);
         if (f.Role == Smn.Comet && (f.Job == Smn.Job || f.Distance <= 12 || !f.Combat ||
             summonerStand.ElapsedMs < 1000 || f.Hp < 65 || burst.Threatened)) return false;
-        if (f.Distance > 25 && f.Role is not (43251 or Smn.Comet)) return false;
+        // Directed role actions use their own range in TryOffensiveButton.
+        // Preserve the existing proximity trigger for untargeted role buffs.
+        if (f.Distance > 25 && f.Role is 43243 or 43244 or 43246 or 43247) return false;
         return TryOffensiveButton(manager, f, self, f.Role);
     }
 
@@ -214,7 +256,9 @@ internal sealed unsafe partial class PvpCombatModule
         var n = 0;
         foreach (var button in buttons)
         {
-            var id = AdjustJobAction(manager, f.Job, button);
+            var id = f.Job == Ast.Job && button is Ast.Draw or Ast.DoubleCast or Ast.Macrocosmos or 41506
+                ? AstButton(manager, button) : AdjustJobAction(manager, f.Job, button);
+            if (f.Job == Ast.Job && Ast.Card(id) && (button != Ast.Draw || !Ast.CardReady(id, id, self))) continue;
             if (id >= PvpTargetPolicy.SingleTarget)
             {
                 ++diagnostics.VirtualReturns;
@@ -257,6 +301,8 @@ internal sealed unsafe partial class PvpCombatModule
                 var stage = urgent ? 0 : regular ? 3 : weaponskill ? 1 : 2;
                 if (stage != phase || !weaponskill && !cfg.PvpAutoAbilities ||
                     f.Gcd > 0 && !PvpAbilityPolicy.Weave(f.Gcd) && !urgent && !row.AffectsPosition) continue;
+                // TryExecute has already had the first chance to spend a lethal copy.
+                if (f.Job == Ast.Job && KeepAstCharge(manager, id, f.Group.NeedsHealing)) continue;
                 if (id == Mch.Scatter)
                 {
                     if (TryScatter(manager, f.Player, f.Visible, f.Now, self.Contains(2018u), out var plan) &&

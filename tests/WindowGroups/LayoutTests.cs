@@ -3,6 +3,7 @@ using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Text;
 using Dalamud.Bindings.ImGui;
+using Newtonsoft.Json;
 
 internal static unsafe partial class Program
 {
@@ -43,15 +44,86 @@ internal static unsafe partial class Program
             (string?)Read(notice, "Header") == "启动与退出" && Title(notice) == "隐藏开发者模式提示",
             "developer notice search and favorite open the startup panel");
         var stats = Link("PvpStats");
+        var manualGuard = Link("PvpManualGuard");
+        Check(Read(manualGuard, "Page")!.ToString() == "Pvp" && Title(manualGuard) == "手动按键防御保护",
+            "manual guard search and favorites open the PvP page");
+        var burstAfterGuard = Link("PvpBurstAfterGuard");
+        Check(Read(burstAfterGuard, "Page")!.ToString() == "Pvp" && Title(burstAfterGuard) == "大招只打已交防的敌人",
+            "burst after guard search and favorites open the PvP page");
         var combat = Link("SheathedAutomation");
         var support = Link("PartySupport");
         Check(Read(support, "Page")!.ToString() == "Combat" &&
             (string?)Read(support, "Header") == "手动目标优先" && Title(support) == "选中队友时优先支援并继续攻击",
             "party support search and favorites lead to manual target priority");
+        foreach (var (topic, page) in new[] { ("TankHealing", "坦克无敌治疗"), ("LethalGuard", "致死保护") })
+        {
+            var entry = Link(topic);
+            Check(Read(entry, "Page")!.ToString() == "Combat" && (string?)Read(entry, "Header") == page &&
+                Title(entry) == page, $"{page} search and favorites open correct header");
+        }
+        var alliance = Link("AllianceHealing");
+        Check(Read(alliance, "Page")!.ToString() == "Combat" &&
+            (string?)Read(alliance, "Header") == "跨小队自动治疗" && Title(alliance) == "跨小队自动治疗",
+            "alliance healing has a separate combat header for search and favorites");
+        var threshold = Link("AllianceHealingThreshold");
+        Check(Read(threshold, "Page")!.ToString() == "Combat" &&
+            (string?)Read(threshold, "Header") == "跨小队自动治疗" && Title(threshold) == "外队治疗血量阈值",
+            "the alliance threshold links directly to the alliance panel");
         var type = kit.GetType("LocalToolkit.Configuration", true)!;
         var original = Activator.CreateInstance(type)!;
         HashSet<string> Favorites(object c) => (HashSet<string>)Read(c, "FavoriteTools")!;
         object Copy() => type.GetMethod("Copy", B)!.Invoke(original, null)!;
+        Check(Read(original, "AllianceHealing") is false, "alliance healing is opt-in");
+        var legacy = JsonConvert.DeserializeObject(
+            """{"AllianceHealing":true,"AllianceHealingThreshold":90,"AllianceHealToFull":false}""", type)!;
+        var reserve = Link("ReserveRaiseSwiftcast");
+        Check(Read(reserve, "Page")!.ToString() == "Combat" && (string?)Read(reserve, "Header") == "复活统一管理" &&
+            Title(reserve) == "复活统一管理", "independent unified raise panel for search and favorites");
+        Check(Read(original, "ReserveRaiseSwiftcast") is false && Read(legacy, "ReserveRaiseSwiftcast") is false,
+            "Swiftcast reservation is opt-in for new and existing installs");
+        var independent = Copy();
+        Write(independent, "ReserveRaiseSwiftcast", true);
+        var restored = JsonConvert.DeserializeObject(JsonConvert.SerializeObject(independent), type)!;
+        Check(Read(restored, "ReserveRaiseSwiftcast") is true && Read(restored, "AllianceHealing") is false &&
+            Read(restored, "AllianceRaise") is true, "reserving Swiftcast persists independently of alliance support");
+        var supportOptions = new[]
+        {
+            ("AllianceCleanse", "跨队自动康复"),
+            ("AllianceRaise", "跨队自动复活"),
+            ("AllianceExtraHeals", "使用更多单体治疗"),
+        };
+        foreach (var (key, label) in supportOptions)
+        {
+            var option = Link(key);
+            Check(Read(option, "Page")!.ToString() == "Combat" && (string?)Read(option, "Header") == "跨小队自动治疗" &&
+                Title(option) == label, $"{key} search and favorites lead to the alliance panel");
+            Check(Read(original, key) is true && Read(legacy, key) is true, $"{key} starts enabled inside the opt-in feature");
+            Write(legacy, key, false);
+            var saved = JsonConvert.SerializeObject(type.GetMethod("Copy", B)!.Invoke(legacy, null));
+            var loaded = JsonConvert.DeserializeObject(saved, type)!;
+            Check(Read(loaded, key) is false && supportOptions.Where(x => x.Item1 != key).All(x => Read(loaded, x.Item1) is true) &&
+                Read(loaded, "AllianceHealing") is true && Read(loaded, "AllianceHealingThreshold") is 90 &&
+                Read(loaded, "AllianceHealToFull") is false, $"{key} persists independently of existing alliance settings");
+            Write(legacy, key, true);
+        }
+        Check(Read(original, "AllianceHealToFull") is true && Title(Link("AllianceHealToFull")) == "触发后补至满血",
+            "optional follow-up is on by default inside the opt-in feature");
+        Write(original, "AllianceHealToFull", false);
+        Check(Read(Copy(), "AllianceHealToFull") is false, "follow-up setting survives configuration copies");
+        Write(original, "AllianceHealing", true);
+        Check(Read(Copy(), "AllianceHealing") is true && Read(original, "PartySupportPriority") is false &&
+            Read(original, "ManualTargetPriority") is false, "alliance healing is copied independently of manual support");
+        Write(original, "AllianceHealing", false);
+        const string thresholdKey = "AllianceHealingThreshold";
+        object LoadThreshold(string json) => Read(JsonConvert.DeserializeObject(json, type)!, thresholdKey)!;
+        Check(Read(original, thresholdKey) is 50 && LoadThreshold("{}") is 50,
+            "new and existing configurations default the alliance threshold to 50 percent");
+        Write(original, thresholdKey, 67);
+        Check(LoadThreshold(JsonConvert.SerializeObject(Copy())) is 67 && Read(original, "AllianceHealing") is false,
+            "the threshold persists without enabling alliance healing");
+        Check(LoadThreshold("{\"AllianceHealingThreshold\":0}") is 1 &&
+            LoadThreshold("{\"AllianceHealingThreshold\":101}") is 100,
+            "saved alliance thresholds are clamped to 1 through 100 percent");
         Favorites(original).Add(Title(combat));
         Check(Read(original, "LauncherShowNames") is true, "launcher names on by default");
         Write(original, "LauncherShowNames", false);

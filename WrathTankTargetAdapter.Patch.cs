@@ -99,6 +99,16 @@ internal sealed partial class WrathTankTargetAdapter
         var code = new TankTargetInstructions(source);
         var instructions = code.List;
         var originalInstructions = instructions.Cast<object>().ToArray();
+        if (original.Name == "RezParty")
+        {
+            RewriteRaiseSwiftcast(code, originalInstructions, original);
+            return instructions;
+        }
+        if (original.Name == "CheckRezTarget")
+        {
+            RewriteAllianceRaise(code, originalInstructions, original);
+            return instructions;
+        }
         if (original.Name == "Query")
         {
             RewriteCandidateFilters(code, originalInstructions, original);
@@ -112,6 +122,18 @@ internal sealed partial class WrathTankTargetAdapter
         if (original.Name == "ProcessAutoActions")
         {
             RewriteWrathAreaLock(code, originalInstructions, original);
+            // The normal call comes after Wrath's own heals, cleanse, raise and mitigation checks.
+            var resumeRotation = generator.DefineLabel();
+            code.InsertBefore(originalInstructions[0],
+            [
+                code.New(OpCodes.Ldarg_1),
+                code.New(OpCodes.Ldarg_2),
+                code.New(OpCodes.Call, TankCallback(nameof(TryAllianceHeal))),
+                code.New(OpCodes.Brfalse, resumeRotation),
+                code.New(OpCodes.Ldc_I4_0),
+                code.New(OpCodes.Ret),
+            ]);
+            code.GetLabels(originalInstructions[0]).Add(resumeRotation);
             return instructions;
         }
         if (original.Name == "CheckForChangedTarget")
@@ -254,8 +276,11 @@ internal sealed partial class WrathTankTargetAdapter
         finally { ignoredCandidateFilters = previous; }
     }
 
-    private static bool FilterInvulnerability(bool invulnerable) =>
-        invulnerable && (ignoredCandidateFilters & CandidateFilters.Invulnerability) == 0;
+    // Diagnostic reads may include invulnerable enemies, but a locked HP floor never
+    // counts as an attack candidate, even during those scoped reads.
+    private static bool FilterInvulnerability(bool invulnerable, IBattleChara candidate) =>
+        (invulnerable && (ignoredCandidateFilters & CandidateFilters.Invulnerability) == 0) ||
+        Volatile.Read(ref active)?.SkipFloor(candidate) == true;
 
     private static bool FilterLineOfSight(bool visible) =>
         visible || (ignoredCandidateFilters & CandidateFilters.LineOfSight) != 0;
@@ -275,7 +300,8 @@ internal sealed partial class WrathTankTargetAdapter
             code.GetOpcode(original[lineOfSight + 1]) != OpCodes.Ret)
             throw UnexpectedTankTargetInstructions(method);
 
-        code.InsertBefore(original[invulnerable + 1], [code.New(OpCodes.Call, TankCallback(nameof(FilterInvulnerability)))]);
+        code.InsertBefore(original[invulnerable + 1],
+            [code.New(OpCodes.Ldarg_0), code.New(OpCodes.Call, TankCallback(nameof(FilterInvulnerability)))]);
         code.InsertBefore(original[lineOfSight + 1], [code.New(OpCodes.Call, TankCallback(nameof(FilterLineOfSight)))]);
     }
 

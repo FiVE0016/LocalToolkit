@@ -8,6 +8,7 @@ internal static class PvpSummonerPolicy
         Cyclone = 29667, Strike = 29668, Slipstream = 29669, Mountain = 29671,
         RuinIV = 41482, Necrotize = 41483, Deathflare = 41484, Purgatory = 41485, FurtherRuin = 4399,
         Bahamut = 29673, Phoenix = 29678, Comet = 43252;
+    internal const int GroundRange = 30;
 
     internal static bool Basic(uint id) => id is Ruin or Astral or Fountain or RuinIV;
     internal static bool SkipDash(uint job, uint id, bool automatic) =>
@@ -31,8 +32,10 @@ internal static class PvpSummonerPolicy
         zoneUse is 18 or 39 && equipped == Comet && gcd == 0 && safe &&
         max > 0 && hp <= max && hp * 100UL >= max * 80UL;
 
-    internal static int Required(uint action, bool large) => action switch
+    internal static int Required(uint action, bool large, bool duel = false) => action switch
     {
+        Bahamut when duel && !large => 1,
+        _ when duel => int.MaxValue,
         Phoenix => 2,
         Bahamut => large ? 3 : 2,
         Comet when large => 3,
@@ -41,11 +44,13 @@ internal static class PvpSummonerPolicy
 
     internal readonly record struct GroundPlan(uint Action, Vector3 Point, int Count, float Spread);
 
+    internal static int GroundRadius(uint action) => action == Comet ? 10 : 15;
+
     internal static int Covered(uint action, Vector3 center, ReadOnlySpan<Vector3> players, out float spread)
     {
         spread = 0;
         var count = 0;
-        var radius = action == Comet ? 10 : 15;
+        var radius = GroundRadius(action);
         foreach (var position in players)
         {
             var distance = Vector3.DistanceSquared(position, center);
@@ -59,24 +64,34 @@ internal static class PvpSummonerPolicy
     // Try occupied ground and the mean of each local cluster. This bounds
     // Frontline work to two scores per player, without a cubic pair search.
     internal static GroundPlan PickGround(Vector3 origin, ReadOnlySpan<Vector3> enemies,
-        ReadOnlySpan<Vector3> injured, bool large, bool limit, bool comet, ReadOnlySpan<Vector3> priority = default)
+        ReadOnlySpan<Vector3> injured, bool large, bool limit, bool comet, ReadOnlySpan<Vector3> priority = default,
+        bool rescueOnly = false, bool duel = false, Vector3? preferredEnemy = null, Vector3? preferredAlly = null,
+        int placement = GroundRange)
     {
-        if (enemies.IsEmpty || !float.IsFinite(origin.LengthSquared())) return default;
+        if (enemies.IsEmpty && !rescueOnly || !float.IsFinite(origin.LengthSquared())) return default;
+        // Leave room for the floor projection even at a shorter preferred range.
+        var aimRange = Math.Clamp(placement, 1, GroundRange) - .2f;
+        // Only the actual opponent can supply the ground point in a duel.
+        if (duel) return limit && !rescueOnly && enemies.Length == 1
+            ? Find(Bahamut, origin, enemies, large, aimRange, duel: true) : default;
         if (limit)
         {
-            var rescue = Find(Phoenix, origin, injured, large);
-            if (rescue.Action != 0) return rescue;
-            var attack = Find(Bahamut, origin, enemies, large, priority);
+            var rescue = Find(Phoenix, origin, injured, large, aimRange, preferred: preferredAlly);
+            if (rescue.Action != 0 || rescueOnly) return rescue;
+            var attack = Find(Bahamut, origin, enemies, large, aimRange, priority, preferred: preferredEnemy);
             if (attack.Action != 0) return attack;
         }
-        return comet ? Find(Comet, origin, enemies, large) : default;
+        return comet && !rescueOnly ? Find(Comet, origin, enemies, large, aimRange, preferred: preferredEnemy) : default;
     }
 
-    private static GroundPlan Find(uint action, Vector3 origin, ReadOnlySpan<Vector3> players, bool large, ReadOnlySpan<Vector3> priority = default)
+    private static GroundPlan Find(uint action, Vector3 origin, ReadOnlySpan<Vector3> players, bool large,
+        float aimRange, ReadOnlySpan<Vector3> priority = default, bool duel = false, Vector3? preferred = null)
     {
-        var minimum = Required(action, large);
+        var minimum = Required(action, large, duel);
         if (players.Length < minimum) return default;
-        var diameter = action == Comet ? 20 : 30;
+        var diameter = 2 * GroundRadius(action);
+        var preferredIndex = preferred is { } selected ? players.IndexOf(selected) : -1;
+        var bestCoversPreferred = false;
         GroundPlan best = default;
         var bestUrgent = 0;
         foreach (var p in players)
@@ -95,9 +110,19 @@ internal static class PvpSummonerPolicy
                 var point = i == 0 ? p : sum / n;
                 var range = Vector3.Distance(origin, point);
                 if (!float.IsFinite(range)) continue;
-                if (range > 29.8f) point = origin + (point - origin) * (29.8f / range);
+                if (range > aimRange) point = origin + (point - origin) * (aimRange / range);
                 var count = Covered(action, point, players, out var spread);
-                if (count < minimum || count < best.Count) continue;
+                if (count < minimum) continue;
+                var coversPreferred = preferredIndex >= 0 &&
+                    Covered(action, point, players.Slice(preferredIndex, 1), out _) > 0;
+                if (bestCoversPreferred && !coversPreferred) continue;
+                // Keep the normal fallback until a legal point covers the selection.
+                if (coversPreferred && !bestCoversPreferred)
+                {
+                    bestCoversPreferred = true;
+                    best = default;
+                }
+                if (count < best.Count) continue;
                 var urgent = priority.IsEmpty ? 0 : Covered(action, point, priority, out _);
                 if (count == best.Count && (urgent < bestUrgent || urgent == bestUrgent && spread >= best.Spread)) continue;
                 bestUrgent = urgent;

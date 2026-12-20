@@ -9,6 +9,7 @@ using Mch = LocalToolkit.PvpMachinistPolicy;
 using Smn = LocalToolkit.PvpSummonerPolicy;
 using Pld = LocalToolkit.PvpPaladinPolicy;
 using War = LocalToolkit.PvpWarriorPolicy;
+using Ast = LocalToolkit.PvpAstrologianPolicy;
 using static LocalToolkit.PvpTargetPolicy;
 
 namespace LocalToolkit;
@@ -20,6 +21,23 @@ internal sealed unsafe partial class PvpCombatModule
     private readonly PvpWrathMode wrathMode = new();
     private long nextProbe;
     private readonly PvpCadence cadence = new();
+    // A rotation includes read-only Wrath probes with automatic=false. Scope
+    // the adjustment to the whole pass, never to separately routed user input.
+    private int rotationOffset;
+    private int ActiveOffset => routing ? 0 : rotationOffset;
+    private int RotationRange(int original) => PvpRadarRange.Search(original, ActiveOffset);
+    private int ProbeRange(int original) => ActiveOffset == 0 ? original + 1 : RotationRange(original);
+
+    private string RangeStatus()
+    {
+        var job = CurrentJob;
+        if (!PvpRadarRange.Jobs.Contains(job)) return "";
+        var basic = RadarBasicRange(job);
+        var config = Preferences.Current;
+        var offset = config.RotationOffsetFor(job, basic);
+        var reach = PvpRadarRange.Search(PvpRadarRange.Default(job, basic), offset);
+        return $"自动选敌{(config.HasRadarRange(job) ? "独立" : "统一")} {offset:+0;-0;0} 米，基础攻击搜索 {reach} 米。";
+    }
 
     private static bool CanQueryActions() =>
         ActionManager.MemberFunctionPointers.GetAdjustedActionId != null &&
@@ -64,15 +82,22 @@ internal sealed unsafe partial class PvpCombatModule
         var loggedIn = client.IsLoggedIn;
         if (wasLoggedIn != loggedIn)
         {
+            scene.Reset();
             var desired = SessionEnabled(wasLoggedIn, loggedIn, Preferences.Current.PvpStartEnabled, RotationEnabled);
             wasLoggedIn = loggedIn;
             if (desired != RotationEnabled) ToggleRotation();
         }
         var now = Environment.TickCount64;
+        if (loggedIn)
+        {
+            try { RefreshScene(now); }
+            catch (Exception ex) { Report(ex); return; }
+        }
         if (client.IsLoggedIn && client.TerritoryType != 0 && daily.Ready && !daily.Maintenance &&
             !condition[ConditionFlag.BetweenAreas] && !condition[ConditionFlag.BetweenAreas51])
             wrathMode.Update(pi, log, now, client.IsPvP, CurrentJob);
         UpdateIcon(now);
+        RefreshGuardWatch(now);
         RefreshAwareness(now);
         if (pendingObservation == 0 && now < nextTick && !cadence.Due(now)) return;
         try
@@ -90,7 +115,7 @@ internal sealed unsafe partial class PvpCombatModule
                 // Only a previously observed lock/cooldown boundary can wake us early.
                 // Never rescan the battlefield on a speculative wake-up.
                 if (!cadence.Due(now) || !RotationEnabled || !Preferences.Current.PvpFastCadence ||
-                    !client.IsPvPExcludingDen || completed || !InPvp() || !daily.Ready || daily.Maintenance ||
+                    !InPvpFight || completed || !InPvp() || !daily.Ready || daily.Maintenance ||
                     now < holdUntil || now < failedUntil || !CanQueryActions()) return;
                 var probe = ActionManager.Instance();
                 if (probe == null || !cadence.Released(probe->AnimationLock,
@@ -104,7 +129,7 @@ internal sealed unsafe partial class PvpCombatModule
             RefreshFocus(now);
             var fast = Preferences.Current.PvpFastCadence;
             nextTick = now + PvpCadence.Interval(fast, client.IsPvP && !completed, RotationEnabled, watchingFocus);
-            fast &= client.IsPvPExcludingDen;
+            fast &= InPvpFight;
             if (wrath != null && (!client.IsPvP || (!RotationEnabled && pi.GetPlugin(wrath) is not { IsLoaded: true })))
                 ClearWrath();
             var waitingForMount = WaitingForMount(now);
@@ -149,6 +174,11 @@ internal sealed unsafe partial class PvpCombatModule
             var locked = manager->AnimationLock > 0 || manager->AreaTargetingActionId != 0;
             var guarding = player.StatusList.Any(s => s.StatusId is 3054 or 3673);
             var config = Preferences.Current;
+            if (client.TerritoryType == Den && scene.Duel.BlocksPractice && !InDuel)
+            {
+                state = "等待单挑对手可攻击，暂停木人练习。";
+                return;
+            }
             if (player.ClassJob.RowId == War.Job) SampleWarrior(player, now);
             else if (warriorOwner != 0) ResetWarrior();
             if (statsOwner != 0 && (AllSkills || player.ClassJob.RowId == War.Job))
@@ -169,7 +199,7 @@ internal sealed unsafe partial class PvpCombatModule
             }
             else ResetMachinist();
             if (pausedBySheath || guarding || !config.PvpAutoGuard || !config.PvpBurstGuard ||
-                (client.TerritoryType == Den && !practice))
+                (client.TerritoryType == Den && !InDuel && !practice))
                 burst.Reset();
             else
             {
@@ -177,7 +207,7 @@ internal sealed unsafe partial class PvpCombatModule
                 burst.Sample(now, player.CurrentHp, player.MaxHp);
             }
             if (!MayRotate(RotationEnabled, client.IsPvP, client.TerritoryType, practice, drawn,
-                    casting, manager->ActionQueued, locked, guarding, now < holdUntil, config.PvpWhileSheathed))
+                    casting, manager->ActionQueued, locked, guarding, now < holdUntil, config.PvpWhileSheathed, scene.Duel))
             {
                 SkipElixir(ElixirCheck.Busy);
                 sprintWindow.Reset();
@@ -189,7 +219,7 @@ internal sealed unsafe partial class PvpCombatModule
                     manager->AreaTargetingActionId == 0 && now >= holdUntil && (casting || locked))
                     nextTick = now + cadence.WatchBusy(now, manager->AnimationLock, manager->CastActionId == 0
                         ? 0 : Math.Max(0, manager->CastTimeTotal - manager->CastTimeElapsed));
-                state = client.TerritoryType == Den && !practice ? "狼狱木人自动练习未开启。" :
+                state = client.TerritoryType == Den && !InDuel && !practice ? "狼狱木人自动练习未开启。" :
                     pausedBySheath ? "已收刀，等待拔刀。" : guarding ? "防御中，自动循环暂停。" :
                     now < holdUntil ? "等待手动操作结束。" : "等待技能或队列空闲。";
                 return;
@@ -210,7 +240,10 @@ internal sealed unsafe partial class PvpCombatModule
                 state = "等待 WrathCombo 1.0.4.29 启用技能替换和自定义单体输出键。";
                 return;
             }
-            Rotate(manager, player, now);
+            var job = player.ClassJob.RowId;
+            rotationOffset = Preferences.Current.RotationOffsetFor(job, RadarBasicRange(job));
+            try { Rotate(manager, player, now); }
+            finally { rotationOffset = 0; }
             // All submission paths reserve their own delay. Never shorten it.
             if (fast && nextTick == now + PvpCadence.NormalMs && condition[ConditionFlag.InCombat])
                 cadence.WatchGcd(now, GcdRemaining(manager));
@@ -241,7 +274,7 @@ internal sealed unsafe partial class PvpCombatModule
     // The game's selected target is only a preference. It is never required
     // for a cast and is never set, cleared or restored by the PvP module.
     private readonly record struct Plan(uint Action, ulong Target, ulong Enemy, bool SkippedOnslaught = false,
-        bool SupportOnly = false);
+        bool SupportOnly = false, bool ExactHeal = false, bool SelectedAid = false);
 
     private bool PlanCombo(ActionManager* manager, IPlayerCharacter player, ulong preferred, bool automatic,
         out Plan plan)
@@ -265,7 +298,7 @@ internal sealed unsafe partial class PvpCombatModule
             (!Preferences.Current.PvpPreferSelected || candidate.GameObjectId != preferred))
         {
             Span<uint> statuses = stackalloc uint[64];
-            if (!PvpMitigation.CanFocus(basic.RowId, statuses[..CopyStatuses(candidate, statuses)]))
+            if (!PvpMitigation.CanFocus(basic.RowId, statuses[..CopyEnemyStatuses(candidate, statuses)]))
                 candidate = Choose(player, basic, preferred, false, probe: true, skipGuard: true) ?? candidate;
         }
         var fullMch = Mch.FullMode(automatic, job, Preferences.Current.PvpMachinistAllAttacks);
@@ -371,6 +404,9 @@ internal sealed unsafe partial class PvpCombatModule
 
             if (automatic && job == Pld.Job)
                 return PlanPaladin(manager, player, preferred, enemyId, id, out plan);
+
+            if (automatic && job == Ast.Job && Ast.Card(id))
+                return PlanAstCard(manager, player, preferred, id, basic, out plan);
 
             if (autoWar)
             {
@@ -559,6 +595,7 @@ internal sealed unsafe partial class PvpCombatModule
 
     private void SubmitPlan(ActionManager* manager, Plan plan, ulong visible, long now)
     {
+        if (!DuelTargetValid(plan.Enemy)) return;
         if (data.GetExcelSheet<Skill>().GetRowOrDefault(plan.Action) is not { IsPvP: true })
         {
             ++diagnostics.InvalidPlans;
@@ -569,8 +606,15 @@ internal sealed unsafe partial class PvpCombatModule
         {
             nextTick = now + 200;
             var before = manager->LastUsedActionSequence;
-            if (!RecordAttempt(manager, plan.Action, now, before,
-                manager->UseAction(ActionType.Action, plan.Action, plan.Target)))
+            var sent = plan.SelectedAid ? SendSelectedAid(manager, plan.Action, plan.Target) :
+                plan.ExactHeal ? SendAstHeal(manager, plan) :
+                manager->UseAction(ActionType.Action, plan.Action, plan.Target);
+            if (sent == null)
+            {
+                state = "支援目标状态已变，重新选择队友。";
+                return;
+            }
+            if (!RecordAttempt(manager, plan.Action, now, before, sent.Value, plan.Enemy))
             {
                 rejectedAction = plan.Action;
                 retryRejected = now + 800;
@@ -579,6 +623,10 @@ internal sealed unsafe partial class PvpCombatModule
                 return;
             }
             lastCast = now;
+            if (CurrentJob == Ast.Job && astrologianSubmitted.Add(plan.Action))
+                log.Information("[PvP] 占星首次自动提交「{Name}」({Action})，模式 {Mode}。",
+                    data.GetExcelSheet<Skill>().GetRow(plan.Action).Name.ExtractText(), plan.Action,
+                    InDuel ? "狼狱单挑" : AllSkills ? "正式全技能" : client.TerritoryType == Den ? "木人练习" : "Wrath 单体");
             if (plan.Enemy != 0 && AutoMount) diagnostics.Mount.Attacked(now);
             if (plan.Action == Pld.Confiteor) lastConfiteorRequest = now;
             if (plan.Action == War.Scream)

@@ -131,7 +131,11 @@ internal sealed unsafe partial class PvpCombatModule
     {
         if (warriorTiming.HoldGcd(Environment.TickCount64, plan.Action))
             return Blocked(plan.Action, 0, "战士战技回执延迟，等待公共冷却");
-        if (AdjustJobAction(manager, CurrentJob, plan.Action) != plan.Action)
+        var adjusted = CurrentJob == PvpAstrologianPolicy.Job &&
+            (plan.ExactHeal || PvpAstrologianPolicy.Card(plan.Action) || plan.Action is 29246 or 29248 or 29253 or 29254 or 41506 or 41508)
+            ? AstButton(manager, PvpFullRotation.Parent(plan.Action))
+            : AdjustJobAction(manager, CurrentJob, plan.Action);
+        if (adjusted != plan.Action)
             return Blocked(plan.Action, 0, "技能已变换");
         // Automatic plans and their fallback share this gate. A moving
         // Slipstream can still fall back to instant Fountain of Fire.
@@ -140,7 +144,7 @@ internal sealed unsafe partial class PvpCombatModule
                 ActionManager.GetAdjustedCastTime(ActionType.Action, plan.Action, applyProcs: true)))
             return Blocked(plan.Action, 0, "移动中等待瞬发或站定", moving: true);
         if (!plan.SupportOnly && !GuardAllowsAction(plan.Action, plan.Enemy))
-            return Blocked(plan.Action, 0, "目标已防御，重新选敌");
+            return Blocked(plan.Action, 0, "目标防御、无敌或暂无可用的交防窗口，重新选敌");
         var status = manager->GetActionStatus(ActionType.Action, plan.Action, plan.Target);
         return status == 0 || Blocked(plan.Action, status, "最终技能检查");
     }

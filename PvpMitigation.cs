@@ -57,12 +57,15 @@ internal static class PvpMitigation
     internal static bool CanFocus(uint actionId, ReadOnlySpan<uint> target) =>
         !target.Contains(3054u) || target.Contains(3673u) || BypassesGuard(actionId);
 
-    // Use the resolved attack ID. Removing Guard does not remove other
-    // mitigation. For Wreath of Fire only the separate damage ignores Guard.
-    internal static bool BypassesGuard(uint actionId) => actionId is
-        29405 or 43251 or                         // Drill, Eagle Eye Shot
-        29485 or 43245 or                         // Meteor Drive, Full Swing
-        29490 or 29503 or 29515 or 29516 or 29537 or
-        >= 39174 and <= 39182 or                  // Viper follow-ups
-        41477 or 41488 or 41489 or 41490 or 43248;
+    // Only resolved actions whose own damage ignores Guard (CN ActionTransient).
+    // Neither a separate proc nor a Guard removal makes the parent skill pierce.
+    internal static bool PiercesGuard(uint actionId) => actionId is
+        29405 or 29490 or 29503 or 29515 or 29516 or 29537 or
+        >= 39174 and <= 39182 or >= 41488 and <= 41490 or
+        43248 or 43251;
+
+    // Damage calculation also includes Meteodrive, Full Swing and the
+    // separate Wreath of Fire damage effect. Keep their existing scheduling.
+    internal static bool BypassesGuard(uint actionId) =>
+        PiercesGuard(actionId) || actionId is 29485 or 43245 or 41477;
 }

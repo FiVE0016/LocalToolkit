@@ -6,12 +6,16 @@ internal static class PvpScatterPolicy
 {
     // CN 29404: 12y frontal cone, 10,000 per hit, two hits only on a lone
     // target. A guaranteed single hit can finish even during allied focus.
-    internal const float Range = 12;
+    internal const int Range = 12;
     private const float CrystalRadius = 5, Push = 10;
     internal const int Damage = 10_000;
     internal enum Reason { None, Close, Crystal, Finish }
     internal readonly record struct Enemy(ulong Id, Vector2 Offset, float Radius, float Edge,
         double Hp, int Focus, bool Guard, bool Steadfast);
+
+    // A shorter primary search must still see everyone in the native cone.
+    internal static bool InScanRange(float edge, int searchRange) =>
+        edge >= 0 && edge <= Math.Max(Range, searchRange);
 
     internal static bool ImmuneToPush(ReadOnlySpan<uint> statuses) =>
         statuses.Contains(3248u) || statuses.Contains(4096u) || statuses.Contains(4235u) ||
@@ -48,9 +52,10 @@ internal static class PvpScatterPolicy
             <= CrystalRadius * CrystalRadius;
     }
 
-    internal static Reason Evaluate(Enemy target, ReadOnlySpan<Enemy> enemies, Vector2? crystal, bool wildfire)
+    internal static Reason Evaluate(Enemy target, ReadOnlySpan<Enemy> enemies, Vector2? crystal, bool wildfire,
+        int searchRange = Range)
     {
-        if (target.Id is 0 or 0xE0000000 || target.Guard || target.Edge is not (>= 0 and <= Range) ||
+        if (target.Id is 0 or 0xE0000000 || target.Guard || !(target.Edge >= 0 && target.Edge <= searchRange) ||
             !double.IsFinite(target.Hp) || target.Hp <= 0) return Reason.None;
         var length = target.Offset.Length();
         if (!float.IsFinite(length) || length < 0.01f) return Reason.None;

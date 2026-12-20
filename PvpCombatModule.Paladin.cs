@@ -15,8 +15,8 @@ internal sealed unsafe partial class PvpCombatModule
 
     private bool TryPhalanx(ActionManager* manager, IPlayerCharacter player, long now, ReadOnlySpan<uint> self)
     {
-        if (!Preferences.Current.PvpPaladinLimit || !client.IsPvPExcludingDen ||
-            client.TerritoryType == PvpTargetPolicy.Den || now < nextSupplement.GetValueOrDefault(Pld.Phalanx) ||
+        if (!Preferences.Current.PvpPaladinLimit || !InPvpFight ||
+            now < nextSupplement.GetValueOrDefault(Pld.Phalanx) ||
             LimitBreakController.Addresses.Instance.Value == 0) return false;
         var gauge = LimitBreakController.Instance();
         if (gauge == null || gauge->BarUnits == 0 || gauge->CurrentUnits != gauge->BarUnits ||
@@ -24,7 +24,9 @@ internal sealed unsafe partial class PvpCombatModule
             return false;
         var injured = 0;
         Span<uint> statuses = stackalloc uint[64];
-        for (var i = 0; i < Math.Min(8, party.Length) && injured < 2; i++)
+        var duel = InDuel;
+        var allies = duel ? 0 : Math.Min(8, party.Length);
+        for (var i = 0; i < allies && injured < 2; i++)
         {
             if (party[i] is not { EntityId: > 0 and not 0xE0000000 } member || member.EntityId == player.EntityId ||
                 objects.SearchById(member.EntityId) is not IPlayerCharacter { IsDead: false, IsTargetable: true } ally)
@@ -33,12 +35,12 @@ internal sealed unsafe partial class PvpCombatModule
                     statuses[..CopyStatuses(ally, statuses)])) ++injured;
         }
         if (!Pld.UsePhalanx(player.CurrentHp, player.MaxHp, injured, gauge->CurrentUnits, gauge->BarUnits, self,
-                Preferences.Current.PvpSmartLimit && Awareness.Active && Awareness.Attackers >= 2 && Awareness.ShouldGuard) ||
+                !duel && Preferences.Current.PvpSmartLimit && Awareness.Active && Awareness.Attackers >= 2 && Awareness.ShouldGuard) ||
             data.GetExcelSheet<Skill>().GetRowOrDefault(Pld.Phalanx) is not { IsPvP: true, ClassJob.RowId: Pld.Job,
                 ActionCategory.RowId: 15, CanTargetSelf: true, AffectsPosition: false, TargetArea: false, EffectRange: 15 } ||
             manager->GetActionStatus(ActionType.Action, Pld.Phalanx, player.GameObjectId) != 0) return false;
         if (!RotationEnabled || now < holdUntil || manager->ActionQueued || manager->AreaTargetingActionId != 0 ||
-            hasSoftTarget() || manager->AnimationLock > 0) return true;
+            hasSoftTarget() || manager->AnimationLock > 0 || !DuelTargetValid(0)) return true;
         submitting = true;
         try
         {
@@ -91,7 +93,7 @@ internal sealed unsafe partial class PvpCombatModule
             // A directly hittable Guard can otherwise hide an exposed target
             // requiring a turn. Retain the original if no alternative passes.
             var keep = Preferences.Current.PvpPreferSelected && first.GameObjectId == preferred;
-            var alternate = Pld.PreferExposed(id, keep, buffer[..CopyStatuses(first, buffer)])
+            var alternate = Pld.PreferExposed(id, keep, buffer[..CopyEnemyStatuses(first, buffer)])
                 ? Choose(player, row, preferred, false, probe: true, skipGuard: true) : null;
             for (var pass = alternate == null ? 1 : 0; pass < 2; ++pass)
             {

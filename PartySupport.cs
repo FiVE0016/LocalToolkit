@@ -10,7 +10,7 @@ using Skill = Lumina.Excel.Sheets.Action;
 namespace LocalToolkit;
 
 // The visible target is never written here. Each automated spell gets its own recipient.
-internal sealed unsafe class PartySupport(ToolboxPreferences preferences, IFramework framework, IClientState client,
+internal sealed unsafe partial class PartySupport(ToolboxPreferences preferences, IFramework framework, IClientState client,
     ICondition condition, IObjectTable objects, ITargetManager targets, IPartyList party, IDataManager data,
     IPluginLog log, Func<ulong> currentLock, Func<bool> paused)
 {
@@ -94,7 +94,7 @@ internal sealed unsafe class PartySupport(ToolboxPreferences preferences, IFrame
             return requested;
         var job = player.ClassJob.RowId;
         var id = skill.RowId;
-        var heal = SingleHeal(job, id) && ally.CurrentHp < ally.MaxHp;
+        var heal = SingleHeal(job, id) && ally.CurrentHp < ally.MaxHp && TankHealManager.Hold(ally) != true;
         var buff = id is not (16006 or 3561) && Buffs(job).Contains(id) && !AlreadyCovered(ally, id);
         return (heal || buff) && InReach(id, player, ally) ? locked : requested;
     }
@@ -104,7 +104,7 @@ internal sealed unsafe class PartySupport(ToolboxPreferences preferences, IFrame
         if (Ally(routed) is not { } ally || objects.LocalPlayer is not { } player)
             return false;
         var job = player.ClassJob.RowId;
-        if (!(SingleHeal(job, actionId) && ally.CurrentHp < ally.MaxHp) &&
+        if (!(SingleHeal(job, actionId) && ally.CurrentHp < ally.MaxHp && TankHealManager.Hold(ally) != true) &&
             !(Buffs(job).Contains(actionId) && !AlreadyCovered(ally, actionId)))
             return false;
         var manager = ActionManager.Instance();

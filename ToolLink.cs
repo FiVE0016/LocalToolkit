@@ -29,7 +29,8 @@ internal sealed record ToolLink(HelpTopic Topic, string Section, ToolPage Page, 
                 t == ToolboxHelp.WrathTankTarget ? "坦克仇恨与移动选敌" :
                 t == ToolboxHelp.TankStance || t == ToolboxHelp.Sprint || t == ToolboxHelp.SheathedSprint ? "盾姿与冲刺" :
                 t == ToolboxHelp.ReserveInvulnerability ? "保留坦克无敌" :
-                t == ToolboxHelp.InvincibleTarget || t == ToolboxHelp.BlockedSight ? "战斗目标" :
+                t == ToolboxHelp.PveAutoAttack || t == ToolboxHelp.InvincibleTarget ||
+                    t == ToolboxHelp.HpFloor || t == ToolboxHelp.BlockedSight ? "战斗目标" :
                 section == "战斗 · 选敌与循环" ? "手动目标优先" : section.Split(" · ")[^1];
             return new(t, section, ToolPage.Combat, 0, header);
         }

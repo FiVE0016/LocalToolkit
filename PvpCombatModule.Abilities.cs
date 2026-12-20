@@ -142,18 +142,24 @@ internal sealed unsafe partial class PvpCombatModule
             (row.IsRoleAction ? manager->GetAdjustedActionId(RoleSlot) != action :
                 action is not (Purify or Guard or Recuperate or Sprint or Elixir) && row.ClassJob.RowId != player.ClassJob.RowId))
             return false;
-        var target = enemy == 0 ? player.GameObjectId : enemy;
+        var aid = enemy == 0 && contact == 0 && row.CanTargetParty && Preferences.Current.PvpPreferSelected
+            ? PreferredSupplement(manager, player, row) : 0;
+        var target = enemy != 0 ? enemy : aid != 0 ? aid : player.GameObjectId;
         if (manager->GetAdjustedActionId(action) != action ||
             manager->GetActionStatus(ActionType.Action, action, target) != 0) return false;
         if (!RotationEnabled || manager->ActionQueued || now < holdUntil || hasSoftTarget()) return true;
-        if (!GuardAllowsAction(action, enemy != 0 ? enemy : contact)) return false;
+        var earthHeal = action == 29483 && enemy == 0 && contact == 0 && Low(player.CurrentHp, player.MaxHp, 65);
+        if (!earthHeal && !GuardAllowsAction(action, enemy != 0 ? enemy : contact)) return false;
         var empty = visibleTarget() == 0;
         submitting = true;
         try
         {
             nextTick = now + 200;
             var before = manager->LastUsedActionSequence;
-            if (!RecordAttempt(manager, action, now, before, manager->UseAction(ActionType.Action, action, target)))
+            var sent = aid != 0 ? SendSelectedAid(manager, action, aid) :
+                manager->UseAction(ActionType.Action, action, target);
+            if (sent == null) return true;
+            if (!RecordAttempt(manager, action, now, before, sent.Value, enemy != 0 ? enemy : contact))
             {
                 nextSupplement[action] = now + 500;
                 Blocked(action, 0, "补充技能提交被拒绝");

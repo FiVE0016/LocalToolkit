@@ -33,16 +33,20 @@ internal sealed unsafe partial class PvpCombatModule
         var origin = player.Position;
         var actor = (GameObject*)player.Address;
         var prefer = Preferences.Current.PvpPreferSelected ? visible : 0;
+        var rifleReach = RotationRange(25);
+        var reach = RotationRange(row.Range);
         ulong preferred = 0;
         Span<Enemy> nearby = stackalloc Enemy[72];
         var count = 0;
         Span<uint> own = stackalloc uint[64], other = stackalloc uint[64];
         var self = own[..CopyStatuses(player, own)];
+        var reserve = Preferences.Current.PvpBurstAfterGuard && InPvpFight && PvpGuardImpact.Reserve(id);
+        var impact = reserve ? GuardImpact(id) : 0;
         foreach (var obj in objects.CharacterManagerObjects)
         {
             if (obj is not IBattleChara { IsTargetable: true, IsDead: false, Address: not 0, CurrentHp: > 0 } enemy ||
                 enemy.GameObjectId is 0 or 0xE0000000 || enemy.GameObjectId == player.GameObjectId ||
-                !PvpTargetPolicy.Eligible(territory, enemy is IPlayerCharacter, enemy is IBattleNpc npc ? npc.NameId : 0))
+                !EligibleEnemy(territory, enemy))
                 continue;
             var delta = enemy.Position - origin;
             var offset = new Vector2(delta.X, delta.Z);
@@ -50,21 +54,23 @@ internal sealed unsafe partial class PvpCombatModule
             var target = (GameObject*)enemy.Address;
             // A valid hand-picked enemy can be in rifle range but outside
             // Scattergun range. Retain the original plan in that case.
-            if (enemy.GameObjectId == prefer && (!Preferences.Current.PvpAvoidGuarded || !HasActiveGuard(enemy)) &&
+            if (enemy.GameObjectId == prefer && edge <= rifleReach &&
+                (!Preferences.Current.PvpAvoidGuarded || !HasActiveGuard(enemy)) &&
                 ActionManager.CanUseActionOnTarget(Mch.Basic, target) &&
                 ActionManager.GetActionInRangeOrLoS(Mch.Basic, actor, target) is 0 or 565)
                 preferred = prefer;
-            if (!float.IsFinite(edge) || edge > PvpScatterPolicy.Range || !ActionManager.CanUseActionOnTarget(id, target))
+            if (!InScanRange(edge, reach) || !ActionManager.CanUseActionOnTarget(id, target))
                 continue;
             if (count == nearby.Length) return false;
-            var statuses = other[..CopyStatuses(enemy, other)];
+            var statuses = other[..CopyEnemyStatuses(enemy, other)];
             var hp = PvpTargetPolicy.EffectiveHp(enemy.CurrentHp, enemy.MaxHp, enemy.ShieldPercentage,
                 PvpMitigation.DamageTaken(id, statuses, self));
             var guarding = PvpGuardPolicy.Guarded(statuses);
             var skip = guarding && (!Preferences.Current.PvpAvoidGuarded ||
                 PvpGuardPolicy.Skip(true, id, enemy.CurrentHp, enemy.MaxHp, enemy.ShieldPercentage, statuses, self, territory));
             nearby[count++] = new(enemy.GameObjectId, offset, enemy.HitboxRadius, edge, hp,
-                focus.Count(now, enemy.EntityId), skip,
+                focus.Count(now, enemy.EntityId), skip || reserve &&
+                    !guardWatch.CanSpend(enemy.EntityId, Environment.TickCount64, impact, id, statuses, self),
                 guarding || ImmuneToPush(statuses));
         }
         if (count == 0) return false;
@@ -76,7 +82,7 @@ internal sealed unsafe partial class PvpCombatModule
         var turn = false;
         foreach (var candidate in nearby)
         {
-            var proposed = Evaluate(candidate, nearby, crystal, wildfire);
+            var proposed = Evaluate(candidate, nearby, crystal, wildfire, reach);
             if (!Better(candidate, proposed, best, reason, preferred) ||
                 objects.SearchById(candidate.Id) is not IBattleChara { Address: not 0 } enemy) continue;
             var code = ActionManager.GetActionInRangeOrLoS(id, actor, (GameObject*)enemy.Address);

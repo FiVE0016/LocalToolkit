@@ -7,12 +7,14 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../../PvpTargetPolicy.cs" Link="PvpTargetPolicy.cs" />
+    <Compile Include="../../PvpRadarRange.cs" Link="PvpRadarRange.cs" />
     <Compile Include="../../PvpAbilityPolicy.cs" Link="PvpAbilityPolicy.cs" />
     <Compile Include="../../PvpTactics.cs" Link="PvpTactics.cs" />
     <Compile Include="../../PvpExecution.cs" Link="PvpExecution.cs" />
     <Compile Include="../../PvpCadence.cs" Link="PvpCadence.cs" />
     <Compile Include="../../PvpAwareness.cs" Link="PvpAwareness.cs" />
     <Compile Include="../../PvpRadarAlert.cs" Link="PvpRadarAlert.cs" />
+    <Compile Include="../../PvpRadarColors.cs" Link="PvpRadarColors.cs" />
     <Compile Include="../../PvpRadarLayout.cs" Link="PvpRadarLayout.cs" />
     <Compile Include="../../PvpTacticalPolicy.cs" Link="PvpTacticalPolicy.cs" />
     <Compile Include="../../PvpMachinistPolicy.cs" Link="PvpMachinistPolicy.cs" />
@@ -21,6 +23,8 @@
     <Compile Include="../../PvpWarriorPolicy.cs" Link="PvpWarriorPolicy.cs" />
     <Compile Include="../../PvpFullRotation.cs" Link="PvpFullRotation.cs" />
     <Compile Include="../../PvpHealerSupport.cs" Link="PvpHealerSupport.cs" />
+    <Compile Include="../../PvpAstrologianPolicy.cs" Link="PvpAstrologianPolicy.cs" />
+    <Compile Include="../../PvpAstrologianArea.cs" Link="PvpAstrologianArea.cs" />
     <Compile Include="../../PvpAllLimits.cs" Link="PvpAllLimits.cs" />
     <Compile Include="../../PvpWarriorTiming.cs" Link="PvpWarriorTiming.cs" />
     <Compile Include="../../PvpWarriorMovement.cs" Link="PvpWarriorMovement.cs" />
@@ -36,5 +40,10 @@
     <Compile Include="../../PvpRecommendation.cs" Link="PvpRecommendation.cs" />
     <Compile Include="../../PvpMitigation.cs" Link="PvpMitigation.cs" />
     <Compile Include="../../PvpGuardPolicy.cs" Link="PvpGuardPolicy.cs" />
+    <Compile Include="../../PvpGuardImpact.cs" Link="PvpGuardImpact.cs" />
+    <Compile Include="../../PvpGuardWatch.cs" Link="PvpGuardWatch.cs" />
+    <Compile Include="../../PvpScene.cs" Link="PvpScene.cs" />
+    <Compile Include="../../PvpGuardHits.cs" Link="PvpGuardHits.cs" />
+    <Compile Include="../../PvpManualGuardPolicy.cs" Link="PvpManualGuardPolicy.cs" />
   </ItemGroup>
 </Project>

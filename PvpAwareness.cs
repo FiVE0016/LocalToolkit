@@ -11,7 +11,11 @@ internal sealed class PvpAwareness
     internal const int ThreatMs = 1200;
 
     internal readonly record struct Contact(uint Id, uint Job, float X, float Z, int Hp, bool Enemy,
-        bool Targeting, bool Attacking, bool Guarding, int Focus, float GuardAgo, float PurifyAgo, float LimitAgo);
+        bool Targeting, bool Attacking, bool Guarding, int Focus, float GuardAgo, float PurifyAgo, float LimitAgo,
+        PvpRadarTeam Team, bool LockedOn)
+    {
+        internal float DistanceSquared => X * X + Z * Z;
+    }
 
     private struct UseTime
     {
@@ -46,6 +50,7 @@ internal sealed class PvpAwareness
     private long now;
 
     internal ReadOnlySpan<Contact> Contacts => buffer.AsSpan(0, count);
+    internal float NearestEnemySquared { get; private set; } = float.PositiveInfinity;
     // Display settings must not change the fixed tactical radius used by retreat and guard.
     internal (int Enemies, int Allies) RadarCounts(int range)
     {
@@ -53,7 +58,7 @@ internal sealed class PvpAwareness
         var allies = 0;
         foreach (ref readonly var c in Contacts)
         {
-            if (c.X * c.X + c.Z * c.Z > range * range) continue;
+            if (c.DistanceSquared > range * range) continue;
             if (c.Enemy) ++enemies;
             else ++allies;
         }
@@ -83,22 +88,25 @@ internal sealed class PvpAwareness
         now = at;
         Heading = heading;
         count = Allies = Enemies = Targeting = Attackers = 0;
+        NearestEnemySquared = float.PositiveInfinity;
         Danger = Retreat = ShouldGuard = Active = false;
         SafeAngle = float.NaN;
         foreach (var entry in players.Values) entry.Index = -1;
     }
 
     // Enemies outside skill range, mounted and untargetable opponents still appear on the radar.
-    internal void Add(uint id, uint job, float x, float z, int hp, bool enemy, bool aimed, bool guarding, bool protectedTarget)
+    internal bool Add(uint id, uint job, float x, float z, int hp, bool enemy, bool aimed, bool guarding, bool protectedTarget,
+        PvpRadarTeam team = PvpRadarTeam.Unknown)
     {
         var d2 = x * x + z * z;
         if (id is 0 or 0xE0000000 || job == 0 || hp is <= 0 or > 100 ||
-            !(d2 <= Radius * Radius) || count == buffer.Length) return;
+            !(d2 <= Radius * Radius) || count == buffer.Length) return false;
         if (!players.TryGetValue(id, out var h) || h.Job != job || h.Enemy != enemy)
             players[id] = h = new(job, enemy);
-        if (h.Index >= 0) return;
+        if (h.Index >= 0) return false;
         h.Index = count;
         h.Protected = protectedTarget;
+        if (enemy) NearestEnemySquared = MathF.Min(NearestEnemySquared, d2);
         var aiming = enemy && aimed && d2 <= AimRange * AimRange;
         if (aiming) ++Targeting;
         if (d2 <= Nearby * Nearby)
@@ -106,7 +114,8 @@ internal sealed class PvpAwareness
             if (enemy) ++Enemies;
             else ++Allies;
         }
-        buffer[count++] = new(id, job, x, z, hp, enemy, aiming, false, guarding, 0, -1, -1, -1);
+        buffer[count++] = new(id, job, x, z, hp, enemy, aiming, false, guarding, 0, -1, -1, -1, team, enemy && aimed);
+        return true;
     }
 
     private History? Known(uint id) =>

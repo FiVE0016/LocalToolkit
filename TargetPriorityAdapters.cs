@@ -46,9 +46,13 @@ internal sealed class TargetPriorityAdapters : IDisposable
     private static (bool ManualDps, bool ManualHealer) SelectionMode(ulong lockedId, bool partySupport) =>
         (lockedId != 0 && !partySupport, lockedId != 0);
 
+    // A hostile target in an alliance raid locks only damage. Leave Wrath's healer mode untouched.
+    private static (bool ManualDps, bool ManualHealer) ResolveSelectionMode(ulong lockedId, bool partySupport, bool allianceEnemy) =>
+        allianceEnemy && lockedId != 0 && !partySupport ? (true, false) : SelectionMode(lockedId, partySupport);
+
     // Call on the game framework thread. Release our old lease on mode changes so the current
     // user settings and any compatible selections held by other leases can be read again.
-    internal string? Apply(ulong lockedId, bool partySupport = false)
+    internal string? Apply(ulong lockedId, bool partySupport = false, bool allianceEnemy = false)
     {
         if (lease is { State: not LeaseState.Active } cancelled)
         {
@@ -57,7 +61,7 @@ internal sealed class TargetPriorityAdapters : IDisposable
             checkAfter = 0;
         }
 
-        var mode = SelectionMode(lockedId, partySupport);
+        var mode = ResolveSelectionMode(lockedId, partySupport, allianceEnemy);
         var now = Environment.TickCount64;
         if (requestedMode == mode && now < checkAfter)
             return issue;
@@ -123,7 +127,8 @@ internal sealed class TargetPriorityAdapters : IDisposable
             }
 
             var modeMatches = (mode.ManualDps ? dpsMode == options.ManualDps : options.AutomaticDps.Contains(dpsMode)) &&
-                (mode.ManualHealer ? healerMode == options.ManualHealer : options.AutomaticHealer.Contains(healerMode));
+                (mode.ManualHealer ? healerMode == options.ManualHealer :
+                    options.AutomaticHealer.Contains(healerMode) || mode.ManualDps && healerMode == options.ManualHealer);
             return Report(modeMatches ? null : "WrathCombo 的选敌模式已被其他设置覆盖。");
         }
         catch (Exception ex)
@@ -163,7 +168,7 @@ internal sealed class TargetPriorityAdapters : IDisposable
             if ((mode.ManualDps || !options.AutomaticDps.Contains(dpsMode)) &&
                 !Set(current, options.DpsMode, mode.ManualDps ? options.ManualDps : options.Nearest, out failure))
                 return false;
-            if ((mode.ManualHealer || !options.AutomaticHealer.Contains(healerMode)) &&
+            if (mode != (true, false) && (mode.ManualHealer || !options.AutomaticHealer.Contains(healerMode)) &&
                 !Set(current, options.HealerMode, mode.ManualHealer ? options.ManualHealer : options.LowestHealth, out failure))
                 return false;
 

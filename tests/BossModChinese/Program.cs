@@ -71,6 +71,10 @@ for (int round = 0; round < 3; round++)
     Check(localized.Contains("未跟随") && localized.Contains("正在跟随 ") && localized.Contains(" 个目标区域") &&
           localized.Contains("空闲") && !localized.Contains("Not following") && localized.Contains("f0"),
           "AI status localized with distance format intact");
+    Check(localized.Contains("正在躲避 ") && localized.Contains(" 个范围攻击") &&
+          localized.Contains("强制移动") && localized.Contains("处于危险区域") &&
+          !localized.Contains(" goal zone") && !localized.Contains(" AOE") && !localized.Contains("s"),
+          "AI danger, forced movement and goal counts use Chinese plural forms");
     Console.WriteLine("current " + Label());
     Check(Label().StartsWith("启用自定义连招"), "field attributes live");
     var assemblyTypes = b.GetTypes().Where(t => t.BaseType?.FullName == "BossMod.ConfigNode").ToList();

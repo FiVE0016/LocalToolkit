@@ -1,4 +1,5 @@
 using System.Text;
+using Dalamud.Game.ClientState.Objects.SubKinds;
 using Dalamud.Game.DutyState;
 using Dalamud.Plugin.Services;
 using FFXIVClientStructs.FFXIV.Client.Game;
@@ -12,7 +13,7 @@ internal sealed unsafe partial class PvpCombatModule
 {
     private readonly IDutyState duties;
     private readonly PvpRejectObserver rejectObserver;
-    private readonly Queue<(PvpMatchStats.Reply Reply, uint Pet)> replies = new(64);
+    private readonly Queue<(PvpMatchStats.Reply Reply, uint Pet, uint[]? Victims)> replies = new(64);
     private PvpMatchStats stats = new();
     private PvpMatchDiagnostics diagnostics = new();
     private volatile uint statsOwner;
@@ -23,12 +24,12 @@ internal sealed unsafe partial class PvpCombatModule
     internal string MatchReport => currentStats.Length > 0 ? currentStats :
         previousStats.Length > 0 ? previousStats : "还没有对战记录。狼狱练习不计入比赛。";
 
-    private void QueueReply(PvpMatchStats.Reply reply, uint pet = 0)
+    private void QueueReply(PvpMatchStats.Reply reply, uint pet = 0, uint[]? victims = null)
     {
         lock (replies)
         {
             if (statsOwner == 0 || replies.Count >= 128) return;
-            replies.Enqueue((reply, pet));
+            replies.Enqueue((reply, pet, victims));
         }
     }
 
@@ -40,9 +41,24 @@ internal sealed unsafe partial class PvpCombatModule
         QueueTacticalEffect(source, header, effects, targetEntityIds);
         var owner = statsOwner;
         if (owner == 0 || header == null || header->ActionType != 1) return;
+        var at = Environment.TickCount64;
+        if (source != owner && PvpGuardWatch.IsGuard(header->ActionId))
+        {
+            if (guardActions.Count < 128 && (header->SourceSequence != 0 || header->NumTargets > 0 &&
+                targetEntityIds != null && effects != null))
+            {
+                var key = header->SourceSequence != 0 ? header->SourceSequence :
+                    header->GlobalSequence == 0 ? 0UL : (1UL << 32) | header->GlobalSequence;
+                guardActions.Enqueue((source, at, key));
+            }
+            return;
+        }
         if (source != owner && header->ActionId != 29413 &&
             (header->SourceSequence != 0 || PvpMatchStats.SummonFor(header->ActionId) == 0)) return;
         var hits = 0;
+        uint[]? victims = null;
+        var track = source == owner && header->SourceSequence != 0 && targetEntityIds != null &&
+            PvpGuardImpact.Valuable(header->ActionId);
         long damage = 0;
         var scream = header->ActionId == PvpWarriorPolicy.Scream && header->SourceSequence == 0;
         PvpMatchStats.ScreamEffects control = default;
@@ -56,27 +72,43 @@ internal sealed unsafe partial class PvpCombatModule
                     if (e.Type is 3 or 5 or 6 && (e.Param4 & 0x80) == 0)
                         damage += e.Value + ((e.Param4 & 0x40) != 0 ? e.Param3 << 16 : 0);
                 }
-                if (damage > before) ++hits;
+                if (damage <= before) continue;
+                if (track)
+                {
+                    victims ??= new uint[Math.Min(32, (int)header->NumTargets)];
+                    victims[hits] = targetEntityIds[i].ObjectId;
+                }
+                ++hits;
             }
         if (source != owner && damage == 0) return;
-        QueueReply(new(Environment.TickCount64, header->ActionId, header->SourceSequence,
-            Hits: hits, Damage: damage, ScreamTargets: control.Count), source == owner ? 0 : source);
+        QueueReply(new(at, header->ActionId, header->SourceSequence,
+            Hits: hits, Damage: damage, ScreamTargets: control.Count), source == owner ? 0 : source, victims);
     }
 
     private void DrainReplies()
     {
+        DrainGuardActions();
         while (true)
         {
-            (PvpMatchStats.Reply reply, uint pet) entry;
+            (PvpMatchStats.Reply reply, uint pet, uint[]? victims) entry;
             lock (replies)
                 if (!replies.TryDequeue(out entry)) break;
-            var (reply, pet) = entry;
+            var (reply, pet, victims) = entry;
             if (pet != 0)
             {
                 if (objects.SearchById(pet)?.OwnerId != statsOwner) continue;
                 reply = reply.Action == 29413 ? reply with { OwnedTurret = true } : reply with { OwnedPet = true };
             }
-            if (pet == 0 && reply.Sequence != 0) warriorTiming.ObserveReply(reply.Sequence, reply.At);
+            if (pet == 0 && reply.Sequence != 0)
+            {
+                warriorTiming.ObserveReply(reply.Sequence, reply.At);
+                if (victims != null && statsZone == client.TerritoryType)
+                    foreach (var id in victims.AsSpan(0, reply.Hits))
+                        if (id is not (0 or 0xE0000000) && objects.SearchById(id) is IPlayerCharacter
+                            { Address: not 0, IsDead: false, CurrentHp: > 0 } pc) ObserveGuard(pc, Environment.TickCount64);
+                if (guardHits.Resolve(reply.At, reply.Action, reply.Sequence, reply.Error, victims, guardWatch))
+                    statsDirty = true;
+            }
             if (!stats.Receive(reply)) continue;
             if (reply.Error == 579 && nextSupplement.TryGetValue(reply.Action, out var normal))
                 nextSupplement[reply.Action] = stats.SupplementReadyAt(reply.Action, normal);
@@ -89,9 +121,20 @@ internal sealed unsafe partial class PvpCombatModule
         }
     }
 
-    private bool RecordAttempt(ActionManager* manager, uint action, long now, ushort previous, bool sent)
+    internal void ObserveManualAttack(uint id, ulong target, ushort sequence)
+    {
+        if (statsOwner == 0 || !PvpGuardImpact.Valuable(id)) return;
+        var now = Environment.TickCount64;
+        if (objects.SearchById(target) is IPlayerCharacter { Address: not 0 } pc) ObserveGuard(pc, now);
+        guardHits.Track(now, id, sequence, (uint)target, true);
+    }
+
+    private bool RecordAttempt(ActionManager* manager, uint action, long now, ushort previous, bool sent,
+        ulong victim = 0)
     {
         var seq = manager->LastUsedActionSequence;
+        if (sent && statsOwner != 0 && seq != previous)
+            guardHits.Track(now, action, seq, (uint)victim, false);
         if (sent && statsOwner != 0 && seq != previous && (AllSkills || CurrentJob == PvpWarriorPolicy.Job))
             warriorTiming.Submit(now, action, seq);
         stats.Submit(now, action, previous == seq ? 0u : seq, sent);
@@ -113,8 +156,8 @@ internal sealed unsafe partial class PvpCombatModule
                 lastReportUpdate = now;
             }
         }
-        if (completed || !client.IsLoggedIn || !client.IsPvPExcludingDen || client.TerritoryType is 0 or PvpTargetPolicy.Den ||
-            (!RotationEnabled && statsOwner == 0)) return;
+        if (completed || !client.IsLoggedIn || !InPvpFight ||
+            (!RotationEnabled && !Preferences.Current.PvpManualGuard && statsOwner == 0)) return;
         if (statsOwner == 0 && objects.LocalPlayer is { EntityId: > 0 and not 0xE0000000 } player)
         {
             statsZone = client.TerritoryType;
@@ -130,8 +173,9 @@ internal sealed unsafe partial class PvpCombatModule
 
     private string ReportText(bool finished)
     {
-        if (stats.Rows.Count == 0 && diagnostics.Capacity == 0 && !diagnostics.HasChecks) return "";
+        if (stats.Rows.Count == 0 && diagnostics.Capacity == 0 && !diagnostics.HasChecks && !guardHits.HasHits) return "";
         var text = new StringBuilder(finished ? "上一场" : "本场");
+        if (statsZone == PvpTargetPolicy.Den) text.Append("单挑");
         var rows = stats.Rows.Values;
         text.Append($"自动操作　尝试 {rows.Sum(x => x.Attempts)}　确认 {rows.Sum(x => x.Confirmed)}")
             .Append($"　拒绝 {rows.Sum(x => x.LocalRejects + x.ServerRejects)}　未确认 {rows.Sum(x => x.Unknown)}")
@@ -159,8 +203,11 @@ internal sealed unsafe partial class PvpCombatModule
             text.AppendLine().Append($"{name ?? id.ToString()}　{r.Attempts} / {r.Confirmed} / {r.LocalRejects} / {r.ServerRejects} / {r.Unknown} / {r.Hits} / {r.Damage:N0}");
         }
         if (!rejectObserver.Bound) text.AppendLine().Append("未接入游戏拒绝事件，缺少回执的请求列为未确认。");
+        var guard = guardHits.Describe(id => sheet.GetRowOrDefault(id)?.Name.ExtractText() ?? id.ToString());
+        if (guard.Length > 0) text.AppendLine().Append(guard);
         var view = new MatchView(finished, table.OrderByDescending(r => r.Damage).ToArray(),
-            gaugeText, diagnostics.ElixirText(), rotation, rejectObserver.Bound);
+            gaugeText, diagnostics.ElixirText(), rotation, rejectObserver.Bound)
+            { Guard = guard, Duel = statsZone == PvpTargetPolicy.Den };
         if (finished) previousView = view;
         else currentView = view;
         return text.ToString();
@@ -173,7 +220,7 @@ internal sealed unsafe partial class PvpCombatModule
             if (statsOwner != 0)
             {
                 DrainReplies();
-                if (stats.Rows.Count != 0 || diagnostics.Peak > 0 || diagnostics.HasChecks)
+                if (stats.Rows.Count != 0 || diagnostics.Peak > 0 || diagnostics.HasChecks || guardHits.HasHits)
                 {
                     previousStats = ReportText(true);
                     log.Information("[PvP] {Stats}", previousStats.ReplaceLineEndings(" | "));
@@ -185,9 +232,14 @@ internal sealed unsafe partial class PvpCombatModule
         {
             statsOwner = statsZone = 0;
             lock (replies) replies.Clear();
+            guardActions.Clear();
+            guardWatch = new();
+            guardHits = new();
+            nextGuardPrune = nextManualGuardScan = 0;
             stats = new();
             diagnostics = new();
             statsDirty = false;
+            lastReportUpdate = 0;
             currentStats = "";
             currentView = null;
             try { rejectObserver.Dispose(); }
@@ -197,13 +249,24 @@ internal sealed unsafe partial class PvpCombatModule
 
     private void OnZone(uint _)
     {
+        scene.Reset();
         ResetAwareness();
         wrathMode.ZoneChanged();
         icon.Clear();
         iconReady = false;
         nextIconProbe = 0;
         FinishMatch();
+        ResetFight();
+    }
+
+    private void ResetFight()
+    {
         completed = false;
+        cadence.Reset();
+        burst.Reset();
+        rejectedAction = pendingObservation = 0;
+        retryRejected = nextFace = 0;
+        waitingForTurn = false;
         restWindow.Reset();
         cometWindow.Reset();
         summonerStand.Reset();
@@ -219,7 +282,7 @@ internal sealed unsafe partial class PvpCombatModule
 
     private void OnCompleted(IDutyStateEventArgs _)
     {
-        if (!client.IsPvPExcludingDen && statsOwner == 0) return;
+        if (client.TerritoryType == PvpTargetPolicy.Den || !client.IsPvPExcludingDen && statsOwner == 0) return;
         completed = true;
         ResetAwareness();
         FinishMatch();

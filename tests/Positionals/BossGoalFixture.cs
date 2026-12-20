@@ -146,6 +146,9 @@ internal sealed class BossGoalFixture
         check((reason == submitted) == expect && !string.IsNullOrEmpty(reason), $"{label}, got {reason}");
         check(goals.Count == original.Length + (expect ? 1 : 0) &&
             goals.Cast<object>().Take(original.Length).SequenceEqual(original), label + " goal count and ownership");
+        if (expect && boss.GetName().Version == new Version(7, 5, 8, 29))
+            check(goals[original.Length] is ITuple { Length: 2 } entry && entry[1] is string[] { Length: 0 },
+                label + " native goal annotations");
         check(ReferenceEquals(presets, Get(manager, "Presets")) &&
             ReferenceEquals(goals, Get(hints, "GoalZones")) &&
             Equals(hardTarget, Get(player, "TargetID")) &&

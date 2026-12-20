@@ -60,7 +60,9 @@ internal static class HealerSupportTests
         check(Can(29247, ally: [3099]) && !Can(29247, ally: [3100]) &&
             !Can(29243, ally: [3099]) && Can(29243, target: 30, ally: [3099]), "Aspected Benefic day and night");
         check(Can(41504, me: true, self: [4328]) && !Can(41504, me: true, self: [4329]) &&
-            !Can(29254, me: true, hurt: 2) && Can(29254, me: true, hurt: 2, self: [3104]), "AST transformed heals");
+            !Can(29254, me: true, hurt: 2) && !Can(29254, me: true, hurt: 2, self: [3104]) &&
+            Allow(29254, 85, 85, true, 2, 1, 0, [3104], [], new() { Release = true }),
+            "AST transformed heals require our own qualified Macrocosmos recipients");
 
         foreach (var (id, buff) in new (uint, uint)[]
             { (29227, 3086), (29670, 3224), (29093, 1308), (41443, 4296) })

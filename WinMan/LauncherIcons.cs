@@ -7,16 +7,27 @@ namespace LocalToolkit
 {
     internal sealed partial class PluginIconCache
     {
+        // The unified repository installer removed the third-party flag in API 15.
+        internal static MethodInfo? FindIconRequest(Type cache, Type local)
+        {
+            var texture = typeof(IDalamudTextureWrap).MakeByRefType();
+            var timestamp = typeof(DateTime?).MakeByRefType();
+            return cache.GetMethod("TryGetIcon", Members, [local, typeof(IPluginManifest), texture, timestamp]) ??
+                cache.GetMethod("TryGetIcon", Members, [local, typeof(IPluginManifest), typeof(bool), texture, timestamp]);
+        }
+
         // Hand cold misses to the installer's own asynchronous, deduplicated queue.
         // The installer retains ownership of both the cache entry and its texture.
         internal void RequestIcon(object local, IExposedPlugin plugin)
         {
             var localType = getLocalFile.GetParameters()[0].ParameterType;
-            var request = imageCache.GetType().GetMethod("TryGetIcon", Members,
-                [localType, typeof(IPluginManifest), typeof(bool), typeof(IDalamudTextureWrap).MakeByRefType(),
-                    typeof(DateTime?).MakeByRefType()]);
-            if (request?.ReturnType == typeof(bool) && localType.IsInstanceOfType(local))
-                request.Invoke(imageCache, [local, plugin.Manifest, plugin.IsThirdParty, null, null]);
+            var request = FindIconRequest(imageCache.GetType(), localType);
+            if (request?.ReturnType != typeof(bool) || !localType.IsInstanceOfType(local)) return;
+            if (request.GetParameters().Length == 4)
+                request.Invoke(imageCache, [local, plugin.Manifest, null, null]);
+            else
+                request.Invoke(imageCache, [local, plugin.Manifest,
+                    typeof(IExposedPlugin).GetProperty("IsThirdParty")?.GetValue(plugin) is true, null, null]);
         }
     }
 }

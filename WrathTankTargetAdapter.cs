@@ -72,19 +72,25 @@ internal sealed partial class WrathTankTargetAdapter : IDisposable
         this.borrowedTarget = borrowedTarget;
         this.requestApproach = requestApproach;
         this.preferReachableTarget = preferReachableTarget;
+        Raises = new(pi, log, preferences);
+        TankHealing = new(pi, log, preferences, framework, client, objects);
+        Emergency = new(preferences, client, condition, objects, framework, log, automationPaused);
         framework.Update += Update;
     }
 
     internal PartySupport? PartySupport { get; init; }
+    internal RaiseCoordinator Raises { get; }
+    internal TankHealManager TankHealing { get; }
+    internal LethalTankGuard Emergency { get; }
     internal bool Enabled => preferences.Current.WrathTankMovementTargeting;
     internal bool ManualSingleTargetOnly => preferences.Current.ManualTargetSingleTargetOnly;
     internal bool InvincibleEnabled => preferences.Current.SkipInvincibleTargets;
     internal bool ApproachEnabled => preferences.Current.ApproachBlockedTarget;
-    internal bool CombatAssistanceEnabled => InvincibleEnabled || ApproachEnabled;
-    private bool NeedsSelection => Enabled || ManualSingleTargetOnly || CombatAssistanceEnabled ||
+    internal bool CombatAssistanceEnabled => InvincibleEnabled || ApproachEnabled || FloorEnabled;
+    private bool NeedsSelection => Enabled || ManualSingleTargetOnly || CombatAssistanceEnabled || preferences.Current.AllianceHealing ||
         (preferences.Current.ManualTargetPriority && preferences.Current.PartySupportPriority) ||
         TwoEnemyMode != TwoEnemySingleTargetMode.Off || preferences.Current.AutoAoePosition;
-    private bool AnyEnabled => NeedsSelection || ReserveTankInvulnerability;
+    private bool AnyEnabled => NeedsSelection || ReserveTankInvulnerability || RaisePolicy.ReserveWrath(preferences.Current);
     internal string Status => status;
 
     internal void SetEnabled(bool enabled) =>
@@ -122,12 +128,17 @@ internal sealed partial class WrathTankTargetAdapter : IDisposable
 
     private void Update(IFramework _)
     {
-        if (disposed || !daily.Ready)
-            return;
+        if (disposed) return;
+        try { UpdateFloor(daily.Ready); }
+        catch (Exception error) { ClearFloor(); Warn(error); }
+        Emergency.Update(daily.Ready);
+        if (!daily.Ready) return;
         if (!preferences.Current.AutoAoePosition) areaSample = default;
 
         try
         {
+            TankHealing.Update();
+            if (Raises.Update()) nextProbe = 0;
             if (!AnyEnabled)
             {
                 if (provider != null)
@@ -160,13 +171,18 @@ internal sealed partial class WrathTankTargetAdapter : IDisposable
             // The reserve scope only needs Run and ActionReady. A change to ExecuteAoE, for
             // example, must not stop protection or make us install unrelated combat hooks.
             RefreshTankInvulnerabilityProtection(provider);
+            RefreshRaiseSwiftcast(provider);
             if (!NeedsSelection)
             {
                 if (wrath != null) ReleaseTargeting();
                 status = "工具箱选敌协调已关闭。";
                 return;
             }
-            if (patches.Count != 0) return;
+            if (patches.Count != 0)
+            {
+                RefreshAllianceRaise(provider);
+                return;
+            }
 
             if (wrath == null)
             {
@@ -186,6 +202,12 @@ internal sealed partial class WrathTankTargetAdapter : IDisposable
             }
             status = "WrathCombo 选敌协调接口已就绪。";
             log.Information("[战斗选敌] {Status}", status);
+            RefreshAllianceRaise(provider);
+            if (preferences.Current.AllianceHealing)
+                log.Information("[跨小队治疗] 已接入 WrathCombo，外队血量阈值 {Threshold}%，续疗 {Follow}，康复 {Cleanse}，复活 {Raise}，复活协调已加载 {Bound}，更多单体治疗 {Extras}。",
+                    preferences.Current.AllianceHealingThreshold, preferences.Current.AllianceHealToFull,
+                    preferences.Current.AllianceCleanse, preferences.Current.AllianceRaise,
+                    allianceRaisePatch?.Installed == true, preferences.Current.AllianceExtraHeals);
         }
         catch (Exception error)
         {
@@ -222,6 +244,13 @@ internal sealed partial class WrathTankTargetAdapter : IDisposable
 
         try
         {
+            if (adapter.FloorEnabled && IsDpsMode(mode) && adapter.IsPvE() &&
+                (adapter.SkipFloor(current) || current == null && adapter.floor.Locked.Count != 0 && adapter.IsEnemyAction(actionId) ||
+                 adapter.FloorInvalidatesArea(binding, actionId, current, area ? minimumAreaTargets : 1)))
+            {
+                selected = null;
+                return true;
+            }
             if (!area && adapter.TryChooseTwoEnemyTarget(mode, actionId, current, explicitTarget, out var preferred))
             {
                 selected = preferred;
@@ -286,7 +315,7 @@ internal sealed partial class WrathTankTargetAdapter : IDisposable
         var mayHaveOtherTank = stanceActive && MayHaveOtherPlayerTank(player);
         foreach (var candidate in binding.Candidates())
         {
-            if (candidate is not { Address: not 0, IsTargetable: true, IsDead: false, CurrentHp: > 0 })
+            if (candidate is not { Address: not 0, IsTargetable: true, IsDead: false, CurrentHp: > 0 } || SkipFloor(candidate))
                 continue;
             var distance = binding.Distance(candidate, player);
             if (!float.IsFinite(distance))
@@ -294,7 +323,8 @@ internal sealed partial class WrathTankTargetAdapter : IDisposable
 
             var target = (GameObject*)candidate.Address;
             var canUseAction = CanReach(actionId, actionRange, distance, source, target) &&
-                (!checkAreaCount || binding.AreaCount(actionId, candidate, true) >= minimumAreaTargets);
+                (!checkAreaCount || binding.AreaCount(actionId, candidate, true) >= minimumAreaTargets &&
+                    !FloorInvalidatesArea(binding, actionId, candidate, minimumAreaTargets));
             if (!canUseAction && fallbackRange <= 0)
                 continue;
 
@@ -372,7 +402,7 @@ internal sealed partial class WrathTankTargetAdapter : IDisposable
         return new(distance, 0, risk);
     }
 
-    private static unsafe int ReadLocalEnmity(uint enemyId, UIState* ui)
+    internal static unsafe int ReadLocalEnmity(uint enemyId, UIState* ui)
     {
         if (ui == null)
             return UnknownEnmity;
@@ -490,6 +520,8 @@ internal sealed partial class WrathTankTargetAdapter : IDisposable
     private sealed class WrathSelection
     {
         internal Assembly Assembly { get; }
+        private WrathAllianceHealing? alliance;
+        internal WrathAllianceHealing Alliance => alliance ??= new(Assembly);
         internal Func<IEnumerable<IBattleChara>> Candidates { get; }
         internal Func<IGameObject, IGameObject, float> Distance { get; } = static (target, player) =>
         {
@@ -499,6 +531,7 @@ internal sealed partial class WrathTankTargetAdapter : IDisposable
             return Math.Max(0f, horizontal - target.HitboxRadius - player.HitboxRadius);
         };
         internal Func<uint, IGameObject?, bool, int> AreaCount { get; }
+        internal Func<uint, IGameObject?, bool, IEnumerable<IGameObject>>? AreaTargets { get; }
         internal Func<uint, bool, bool, bool> ActionReady { get; }
         internal Func<IBattleChara, bool> Invincible { get; }
         internal Func<IGameObject?, bool> HasLineOfSight { get; }
@@ -521,6 +554,9 @@ internal sealed partial class WrathTankTargetAdapter : IDisposable
             HasLineOfSight = functions.GetMethod("IsInLineOfSight", BindingFlags.Static | BindingFlags.NonPublic, [typeof(IGameObject)])!
                 .CreateDelegate<Func<IGameObject?, bool>>();
             var known = assembly.ManifestModule.ModuleVersionId == SupportedTankTargetModule;
+            if (known && functions.GetMethod("EnemiesInRange", [typeof(uint), typeof(IGameObject), typeof(bool)]) is { } area &&
+                area.ReturnType == typeof(IEnumerable<IGameObject>))
+                AreaTargets = area.CreateDelegate<Func<uint, IGameObject?, bool, IEnumerable<IGameObject>>>();
             if (assembly.GetName().Name != "WrathCombo" || (!known && !PluginCompatibility.MatchesMethods(assembly,
                 Candidates.Method, AreaCount.Method, ActionReady.Method, Invincible.Method, HasLineOfSight.Method)))
                 throw new InvalidOperationException("WrathCombo 的选敌或可攻击状态检查已变化。");
@@ -544,12 +580,14 @@ internal sealed partial class WrathTankTargetAdapter : IDisposable
     {
         Interlocked.CompareExchange(ref active, null, this);
         provider = null;
+        ReleaseRaiseSwiftcast();
         ReleaseTankInvulnerabilityProtection();
         ReleaseTargeting();
     }
 
     private void ReleaseTargeting()
     {
+        ReleaseAllianceRaise();
         areaSample = default;
         ResetTwoEnemySelection();
         wrath = null;
@@ -582,8 +620,12 @@ internal sealed partial class WrathTankTargetAdapter : IDisposable
     public void Dispose()
     {
         disposed = true;
+        ClearFloor();
         framework.Update -= Update;
         Unbind();
+        Emergency.Reset();
+        TankHealing.Dispose();
+        Raises.Dispose();
     }
 }
 

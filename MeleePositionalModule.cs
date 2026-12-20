@@ -120,6 +120,7 @@ internal sealed class MeleePositionalModule(
         var locked = priority.ManualCombatLock();
         var borrowed = priority.HasBorrowedTarget();
         var current = targets.Target;
+        if (current != null && priority.TemporaryAttackTarget(current.GameObjectId)) current = null;
         var unselected = current == null;
         var goal = goals.GetValue(binding, static b => new BossPositionalGoal(b));
         string? waiting = null;

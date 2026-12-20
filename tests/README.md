@@ -1,5 +1,9 @@
 # 插件更新后的离线检查
 
+坦克保护的计时、救援、伤害样本、护盾和普攻预测由 `WindowGroups` 验证。`PvpTargetData` 核对国服状态和四个无敌技能的自身目标条件。`PvpMonk` 检查 WrathCombo 单体治疗筛选，`Positionals` 检查 BossMod 两种单体治疗路径和按玩家位置过滤的单次死刑预报。
+
+复活统一管理涉及三组测试。`WindowGroups` 检查旧开关迁移、初次读取、外部变更、跨重载保留和单项恢复。`PvpMonk` 用 WrathCombo 实际程序集检查手动复活键、自动复活选择与停用还原。`Positionals` 检查 BossMod 的治疗和法系复活分支、不同预设的例外、已有即刻和关闭状态。
+
 在仓库根目录使用 PowerShell。先把变量换成本机正在使用的目录。测试只读取已安装的插件，界面测试在单独的进程中加载 DLL，不向游戏发送输入。
 
 `MarketPrice` 离线检查国服范围、单价排序、品质分组、切换物品、缓存、限流和比价卡片布局。另可单独运行 `dotnet run --project .\tests\MarketPrice -c Release -- --live`，向 Universalis 查询上级恢复药与火之碎晶验证接口。联网检查仅用固定的公开物品编号。
@@ -10,22 +14,25 @@
 
 ```powershell
 $launcher = Join-Path $env:APPDATA 'XIVLauncherCN'
-$hooks = Join-Path $launcher 'addon\Hooks\26-12-12-01'
+$hooks = Join-Path $launcher 'addon\Hooks\26-12-18-02'
 $plugins = Join-Path $launcher 'installedPlugins'
-$boss = Join-Path $plugins 'BossMod\7.5.8.25'
+$boss = Join-Path $plugins 'BossMod\7.5.8.29'
 $wrath = Join-Path $plugins 'WrathCombo\1.0.4.29'
-$duty = Join-Path $plugins 'AutoDuty\0.0.0.403'
-$qst = Join-Path $plugins 'Questionable\15.756.3.64'
-$autoHook = Join-Path $plugins 'AutoHook\6.1.1.6'
+$duty = Join-Path $plugins 'AutoDuty\0.0.0.407'
+$qst = Join-Path $plugins 'Questionable\15.756.3.65'
+$autoHook = Join-Path $plugins 'AutoHook\6.1.1.7'
+$ar = Join-Path $plugins 'AutoRetainer\4.6.2.32'
+$lazy = Join-Path $plugins 'LazyLoot\5.4.0.0'
 $panel = Join-Path $plugins 'CharacterPanelRefined\1.8.6.1'
 $env:DALAMUD_HOME = $hooks
 dotnet build .\LocalToolkit.csproj -c Release
 pwsh -NoProfile -File .\tests\CheckReleasePaths.ps1
 $kit = Resolve-Path .\bin\Release\win-x64\LocalToolkit.dll
-dotnet run --project .\tests\Compatibility -c Release -- $hooks "$boss\BossMod.dll" "$wrath\WrathCombo.dll" "$duty\AutoDuty.dll"
+dotnet run --project .\tests\Compatibility -c Release -- $hooks "$boss\BossMod.dll" "$boss\BossMod.Autorotation.dll" "$wrath\WrathCombo.dll" "$duty\AutoDuty.dll"
 dotnet run --project .\tests\BossModChinese -c Release -- $hooks $boss $kit
-dotnet run --project .\tests\PluginLocalization -c Release -- $hooks $kit "$wrath\WrathCombo.dll" "$qst\Questionable.dll" "$autoHook\AutoHook.dll" "$panel\CharacterPanelRefined.dll"
+dotnet run --project .\tests\PluginLocalization -c Release -- $hooks $kit "$wrath\WrathCombo.dll" "$qst\Questionable.dll" "$autoHook\AutoHook.dll" "$panel\CharacterPanelRefined.dll" "$ar\AutoRetainer.dll" "$lazy\LazyLoot.dll"
 dotnet run --project .\tests\WindowGroups -c Release -- $hooks $kit
+dotnet run --project .\tests\PveAttack -c Release
 dotnet run --project .\tests\PvpMonk -c Release -- $hooks "$wrath\WrathCombo.dll" $kit
 dotnet run --project .\tests\MarketPrice -c Release
 dotnet run --project .\tests\PvpTarget -c Release
@@ -62,6 +69,10 @@ dotnet run --project .\tests\CliffDash -c Release
 测试使用卫月随附的 ImGui，在独立进程中创建模拟窗口，发送给测试窗口的点击和按键不会进入游戏。检查整组关闭与全部解除的确认、取消、Esc、卸载和原有直接关闭行为。窗口测试还覆盖最大化与无边框全屏的四角图标、多个组合、隐藏全部卫月窗口、负坐标工作区、3440×1440 布局和配置重载。测试不创建真实的跨屏系统窗口，实际多屏显示和系统层级仍需在游戏中确认。
 
 ## 战斗协作
+
+用 `dotnet run --project .\tests\PveHpFloor -c Release` 检查锁血判断。模拟各类回执、1 点血和其他锁血线、血量结算延迟、多个目标、对象复用、清空和无后续命中时的复查，不调用真实技能。
+
+`PveAttack` 检查职业普攻距离、手动接管、队友优先、清空后的等待、循环目标时效和普攻重试。`WindowGroups` 还验证独立保存开关，以及攻击和射击的伤害回执、去重和切换场景时旧回执失效。游戏内用「战斗 → 战斗目标」下方的实际普攻次数和伤害核对，统计包含手动开启的普攻。
 
 测试空目标攻击时，`PvpTarget` 用模拟敌人检查 Wrath 临时目标、推荐失败、嵌套调用和异常清理。`PvpMonk` 会检查编译产物中 PvP 模块是否写入游戏目标，并对当前 WrathCombo 做两次独立绑定。实机可在狼狱停船场取消目标，先按自定义单体输出键，再单独测试自动循环。按键和自动循环分别在首次成功提交时记录目标栏是否为空，下一次框架更新再检查一次。还需结合木人的受击记录确认实际命中。
 
@@ -105,6 +116,8 @@ WrathCombo 测试加载本机插件和卫月的 ImGui，在内存中创建测试
 
 `PluginLocalization` 用模拟的插件列表检查延迟登记、未安装、停用超时、长时间安装后恢复、卸载清理，以及 Daily 就绪之前仅运行资源补译。测试不需要 Daily 的文件。
 
+传入 LazyLoot 后还会检查页面名称、规则选项顺序、隐藏标识、指令解析和关闭后恢复原文。测试在内存中接收聊天与弹窗结果，对照翻译前后的分支、字段和原有调用，不会执行游戏掷骰。
+
 游戏内验证时，在新进程中同时启用工具箱和 Daily。检查日志中 Daily 加载完成、工具箱允许联动和界面汉化接入的先后顺序，确认没有模块实例化错误，并在游戏中核对 Daily 的模块列表。测试安装与更新模式时，先勾选并重启，待 Daily 就绪后取消勾选。已经接入联动的会话不能用于验证首次加载。
 
 ### 添加适配
@@ -119,4 +132,4 @@ WrathCombo 测试加载本机插件和卫月的 ImGui，在内存中创建测试
 
 测试会在三个独立的 BossMod 加载环境中检查标签读取、跟随状态文字、选项显示、配置字段、页签选择及卸载恢复。测试不绘制实际界面。卫月日志中的「BossMod 汉化」记录本次安装和跳过的界面方法数。
 
-同一个界面方法存在多个已核对的版本时，可在 screens.json 的同一条记录中用 AlternateHashes 列出其他指纹。只有比较过代码、显示位置和文字用途后才应加入。用 7.5.8.24 和 7.5.8.25 分别跑一次界面测试，确认 AI 跟随状态正常翻译，每版均只安装 80 个界面方法。
+同一个界面方法存在多个已核对的版本时，可在 screens.json 的同一条记录中用 AlternateHashes 列出其他指纹。只有比较过代码、显示位置和文字用途后才应加入。用 7.5.8.24、7.5.8.25、7.5.8.26、7.5.8.29 分别跑一次界面测试，确认 AI 跟随状态正常翻译，每版均只安装 80 个界面方法。`Positionals` 还在 .25、.26 和 .29 上用真实事件类型检查 PvP 拒绝码、绑定、卸载和重新接入。

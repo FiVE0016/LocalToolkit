@@ -27,7 +27,7 @@ internal static partial class MaintenancePanel
         }
         catch (Exception error)
         {
-            radarLayoutError = $"雷达布局保存失败，仍沿用原设置。{DiagnosticPrivacy.Error(error)}";
+            radarLayoutError = $"雷达设置保存失败，仍沿用原设置。{DiagnosticPrivacy.Error(error)}";
         }
     }
 
@@ -38,6 +38,7 @@ internal static partial class MaintenancePanel
         if (!RadarOptionsVisible)
         {
             radarPreview = false;
+            radarColorDraft = null;
             radarSizeDraft = null;
             radarXDraft = radarYDraft = radarAngleDraft = null;
             radarTestError = null;
@@ -62,6 +63,8 @@ internal static partial class MaintenancePanel
 
         var width = MathF.Max(ImGui.GetFontSize() * 3, MathF.Min(ImGui.GetFontSize() * 13,
             ImGui.GetContentRegionAvail().X - ImGui.GetFontSize() * 5));
+        DrawRadarStyle(p, width);
+        DrawRadarColors(p);
         var size = Math.Clamp(radarSizeDraft ?? c.PvpRadarSize, 50, 250);
         ImGui.SetNextItemWidth(width);
         ImGui.SliderInt("雷达大小", ref size, 50, 250, "%d%%", ImGuiSliderFlags.AlwaysClamp);
@@ -112,6 +115,7 @@ internal static partial class MaintenancePanel
         {
             SaveRadar(p, static n =>
             {
+                n.PvpRadarStyle = RadarStyle.Classic;
                 n.PvpRadarSize = 100;
                 n.PvpRadarLocked = true;
                 n.PvpRadarX = 100;

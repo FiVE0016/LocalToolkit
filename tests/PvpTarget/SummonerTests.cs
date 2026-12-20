@@ -66,7 +66,23 @@ internal static class SummonerTests
             PickGround(default, pack, hurt, false, false, true).Action == 0 &&
             PickGround(default, pack, hurt, true, false, false).Action == 0, "respect both options and duty");
         check(PickGround(default, [], hurt, true, true, true).Action == 0 &&
-            PickGround(default, pack.AsSpan(0,1), [], false, true, true).Action == 0, "no opponents or lone duels");
+            PickGround(default, pack.AsSpan(0,1), [], false, true, true).Action == 0, "no opponents or lone targets in ordinary matches");
+        var duel = PickGround(default, pack.AsSpan(0, 1), hurt, false, true, true, duel: true);
+        check(duel.Action == Bahamut && duel.Count == 1 && duel.Point == pack[0] &&
+            Required(Bahamut, false, true) == 1 && Required(Bahamut, false) == 2 && Required(Bahamut, true) == 3,
+            "Duel Bahamut uses the opponent alone, ignoring injured spectators");
+        check(PickGround(default, [], hurt, false, true, false, duel: true).Action == 0 &&
+            PickGround(default, pack, hurt, false, true, false, duel: true).Action == 0 &&
+            PickGround(default, pack.AsSpan(0,1), hurt, false, false, true, duel: true).Action == 0 &&
+            PickGround(default, pack.AsSpan(0,1), hurt, false, true, false, rescueOnly: true, duel: true).Action == 0,
+            "Duel requires one eligible opponent and an available limit, no Phoenix or Comet fallback");
+        check(PickGround(default, [new(41,0,0)], [], false, true, false, duel: true) is
+                { Action: Bahamut, Count: 1 } distant && distant.Point.Length() <= 30 &&
+            PickGround(default, [new(46,0,0)], [], false, true, false, duel: true).Action == 0,
+            "Duel Bahamut retains cast and damage range checks");
+        check(PickGround(default, [], hurt, true, true, true, rescueOnly: true).Action == Phoenix &&
+            PickGround(default, pack, [], true, true, true, rescueOnly: true).Action == 0,
+            "No offensive opening cannot block rescue or allow offensive fallback");
         check(PickGround(default, pack.AsSpan(0,2), [], false, true, false).Action == Bahamut &&
             PickGround(default, pack.AsSpan(0,2), [], true, true, true).Action == 0, "duo in CC only");
         check(PickGround(default, [new(20,0,0),new(21,9,0),new(20,0,0)], [], true, true, true).Action == 0,

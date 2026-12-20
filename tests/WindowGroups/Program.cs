@@ -39,7 +39,7 @@ internal static unsafe partial class Program
     {
         var type = kit.GetType("LocalToolkit.Configuration", true)!;
         var optional = new[] { "MeleePositionals", "MeleePositionalIncludeCleared", "JobGaugesBehindUi", "QuickPanelOnTop",
-            "AutoBestGearset", "AutoAoePosition", "CliffGuard", "CliffGuardOutOfCombat", "CliffGuardManual", "CliffGuardDash" };
+            "AutoBestGearset", "AutoAoePosition", "CliffGuard", "CliffGuardOutOfCombat", "CliffGuardManual", "CliffGuardDash", "PveAutoAttack" };
         var fresh = Activator.CreateInstance(type)!;
         Check(Read(fresh, "Version") is 18, "fresh configuration remains v18 with PvP action settings");
         var old = JsonConvert.DeserializeObject("""{"Version":17,"ManualTargetPriority":true}""", type)!;
@@ -47,6 +47,12 @@ internal static unsafe partial class Program
         Check(new[] { fresh, old, upgraded }.All(c => Read(c, "CliffDashDirections") is IDictionary { Count: 0 }),
             "new and existing configurations start without dash direction overrides");
         var gearConfig = type.GetMethod("Copy", B)!.Invoke(upgraded, null)!;
+        var attackConfig = type.GetMethod("Copy", B)!.Invoke(old, null)!;
+        Write(attackConfig, "PveAutoAttack", true);
+        var savedAttack = JsonConvert.DeserializeObject(JsonConvert.SerializeObject(attackConfig), type)!;
+        Check(Read(savedAttack, "PveAutoAttack") is true && Read(savedAttack, "ManualTargetPriority") is true &&
+            Read(old, "PveAutoAttack") is false && Read(savedAttack, "PvpStartEnabled") is false,
+            "PvE auto-attack is independent of manual targeting and PvP settings");
         Write(gearConfig, "AutoBestGearset", true);
         var savedGearConfig = JsonConvert.DeserializeObject(JsonConvert.SerializeObject(gearConfig), type)!;
         Check(Read(savedGearConfig, "AutoBestGearset") is true && Read(upgraded, "AutoBestGearset") is false &&
@@ -748,6 +754,13 @@ internal static unsafe partial class Program
             TestAutoGearset();
             TestPartySupport();
             TestPartySupportLock(dal);
+            TestAllianceHealing(dal);
+            TestAllianceLock();
+            TestAllianceReceipts();
+            TestPveAttackReceipts();
+            TestAlliancePolicy();
+            TestTankHealTiming();
+            TestRaiseManagement();
             TestDeveloperModeNotice(dal);
             TestToolboxHelp();
             TestLayout();

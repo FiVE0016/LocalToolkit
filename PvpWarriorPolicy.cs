@@ -32,8 +32,8 @@ internal static class PvpWarriorPolicy
         maximum > 0 && units == maximum && button == Scream && !self.Contains(Release) &&
         !self.Contains(4286u) && !PvpAbilityPolicy.Incapacitated(self);
 
-    internal static bool UseScream(float edge, bool guard, int targets, uint hp, uint maxHp) =>
-        edge is >= 0 and <= 12 && hp > 0 && hp <= maxHp && targets >= 1 &&
+    internal static bool UseScream(float edge, bool guard, int targets, uint hp, uint maxHp, int offset = 0) =>
+        edge >= 0 && edge <= PvpRadarRange.Search(12, offset) && hp > 0 && hp <= maxHp && targets >= 1 &&
         (edge <= 5 || guard || targets >= 2 || PvpAbilityPolicy.Low(hp, maxHp, 50));
 
     internal readonly record struct Contact(ulong Id, Vector2 Offset, bool Guard);
@@ -91,9 +91,9 @@ internal static class PvpWarriorPolicy
         InnerChaos => Blota, Ruination => Rend, Cyclone => Bloodwhetting, Wrath => Scream, _ => 0,
     };
 
-    internal static bool CanPull(float edge, ReadOnlySpan<uint> target, ReadOnlySpan<uint> self)
+    internal static bool CanPull(float edge, ReadOnlySpan<uint> target, ReadOnlySpan<uint> self, int offset = 0)
     {
-        if (!(edge is > 5 and <= 15) || self.Contains(4284u) || PvpAbilityPolicy.Incapacitated(self) ||
+        if (!(edge > 5 && edge <= PvpRadarRange.Search(15, offset)) || self.Contains(4284u) || PvpAbilityPolicy.Incapacitated(self) ||
             PvpMitigation.DamageTaken(Blota, target, self) <= 0) return false;
         foreach (var status in target)
             if (status is 1343 or 3054 or 3673 or Release or 1320 or 1355 or 1512 or 1983 or 1984 or

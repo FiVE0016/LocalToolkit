@@ -14,6 +14,10 @@ internal static partial class MaintenancePanel
     private static string? gearsetSaveError;
     private static string? bossPvpSaveError;
     private static string? bossFollowSaveError;
+    private static string? pveAutoAttackSaveError;
+    private static string? allianceHealingSaveError, allianceCleanseSaveError, allianceRaiseSaveError;
+    private static string? allianceExtraHealsSaveError, allianceHealToFullSaveError;
+    private static int? allianceHealingThresholdEdit;
 
     internal static void DrawCombat(TargetPriorityModule? targetPriority, SheathedAutomationModule? sheathedAutomation,
         IncomingAutoTargetModule incomingAutoTarget, MovementCastModule? movementCast, WrathTankTargetAdapter? wrathTankTarget,
@@ -138,6 +142,37 @@ internal static partial class MaintenancePanel
             }
         }
 
+        if (ToolboxUi.Header("复活统一管理"))
+            DrawRaiseManagement(wrathTankTarget);
+
+        if (ToolboxUi.Header("跨小队自动治疗"))
+        {
+            var preferences = targetPriority?.Preferences;
+            DrawCombatOption(preferences,
+                "仅限标准 24 人团本，需开启 WrathCombo 自动治疗。本队优先，以下选项仅在总开关开启时生效。",
+                ToolboxHelp.AllianceHealing, "启用跨小队自动治疗", static c => c.AllianceHealing,
+                static (c, value) => c.AllianceHealing = value, ref allianceHealingSaveError);
+            if (preferences != null)
+            {
+                DrawCombatOption(preferences, null, ToolboxHelp.AllianceCleanse, "跨队自动康复",
+                    static c => c.AllianceCleanse, static (c, value) => c.AllianceCleanse = value, ref allianceCleanseSaveError);
+                DrawCombatOption(preferences, null, ToolboxHelp.AllianceRaise, "跨队自动复活",
+                    static c => c.AllianceRaise, static (c, value) => c.AllianceRaise = value, ref allianceRaiseSaveError);
+                DrawCombatOption(preferences, null, ToolboxHelp.AllianceExtraHeals, "使用更多单体治疗",
+                    static c => c.AllianceExtraHeals, static (c, value) => c.AllianceExtraHeals = value, ref allianceExtraHealsSaveError);
+                DrawPvpThreshold(preferences, ToolboxHelp.AllianceHealingThreshold,
+                    preferences.Current.AllianceHealingThreshold, 1, 100, static (c, value) => c.AllianceHealingThreshold = value,
+                    ref allianceHealingThresholdEdit, ref allianceHealingSaveError);
+                DrawCombatOption(preferences, null, ToolboxHelp.AllianceHealToFull, "触发后补至满血",
+                    static c => c.AllianceHealToFull, static (c, value) => c.AllianceHealToFull = value, ref allianceHealToFullSaveError);
+                if (preferences.Current.AllianceHealing && wrathTankTarget?.PartySupport?.AllianceReceipts is { } receipts)
+                {
+                    ImGui.TextWrapped($"本次加载 · 已提交 / 收到效果    治疗 {receipts.Submitted}/{receipts.Confirmed}    " +
+                        $"康复 {receipts.CleanseSubmitted}/{receipts.CleanseConfirmed}    复活 {receipts.RaiseSubmitted}/{receipts.RaiseConfirmed}");
+                }
+            }
+        }
+
         if (ToolboxUi.Header("坦克仇恨与移动选敌"))
         {
             if (wrathTankTarget != null)
@@ -173,15 +208,20 @@ internal static partial class MaintenancePanel
             ToolboxHelp.Inline(ToolboxHelp.SheathedSprint);
         }
 
+        if (ToolboxUi.Header("坦克无敌治疗"))
+            DrawTankHealing(wrathTankTarget?.TankHealing);
+        if (ToolboxUi.Header("致死保护"))
+            DrawLethalGuard(wrathTankTarget);
+
         if (ToolboxUi.Header("保留坦克无敌"))
         {
             if (targetPriority != null)
             {
                 var reserve = targetPriority.ReserveTankInvulnerability;
-                if (ToolboxUi.Toggle("把四坦无敌留给手动施放", ref reserve))
+                if (ToolboxUi.Toggle("阻止 WrathCombo 和 BossMod 自动开无敌", ref reserve))
                     targetPriority.SetReserveTankInvulnerability(reserve);
                 ToolboxHelp.Inline(ToolboxHelp.ReserveInvulnerability);
-                ImGui.TextWrapped("只拦截下方已接入的自动循环。工具箱不会预测致死伤害或自动开无敌，请自行判断施放时机。");
+                ImGui.TextWrapped("仅限制下方已接入的自动循环。工具箱的「致死保护」独立生效，手动施放始终保留。");
                 if (reserve)
                 {
                     var wrathStatus = wrathTankTarget?.TankInvulnerabilityProtectionReady == true ? "已接入" : "未接入";
@@ -197,12 +237,22 @@ internal static partial class MaintenancePanel
 
         if (ToolboxUi.Header("战斗目标"))
         {
+            DrawCombatOption(targetPriority?.Preferences,
+                targetPriority?.Preferences.Current.PveAutoAttack == true ? targetPriority.AutoAttackStatus : null,
+                ToolboxHelp.PveAutoAttack, "PvE 自动普攻", static c => c.PveAutoAttack,
+                static (c, value) => c.PveAutoAttack = value, ref pveAutoAttackSaveError);
             if (wrathTankTarget != null)
             {
                 var invincible = wrathTankTarget.InvincibleEnabled;
                 if (ToolboxUi.Toggle("处理无敌目标", ref invincible))
                     wrathTankTarget.SetInvincible(invincible);
                 ToolboxHelp.Inline(ToolboxHelp.InvincibleTarget);
+                var floor = wrathTankTarget.FloorEnabled;
+                if (ToolboxUi.Toggle("跳过零血和锁血怪物", ref floor))
+                    wrathTankTarget.SetFloor(floor);
+                ToolboxHelp.Inline(ToolboxHelp.HpFloor);
+                if (floor && wrathTankTarget.FloorCount > 0)
+                    ImGui.TextWrapped($"已跳过 {wrathTankTarget.FloorCount} 个锁血目标，血量变化后自动恢复。");
                 var approach = wrathTankTarget.ApproachEnabled;
                 if (ToolboxUi.Toggle("视线受阻时自动接近", ref approach))
                     wrathTankTarget.SetApproach(approach);

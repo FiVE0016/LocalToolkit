@@ -50,6 +50,13 @@ public sealed unsafe class MonitorModule : IDisposable
     internal Action<uint, ulong>? TankDamage { get; init; }
     internal Func<bool>? ObserveTankDamage { get; init; }
     internal PvpCombatModule? PvpObserver { get; init; }
+    internal AllianceHealReceipts? AllianceReceipts { get; init; }
+    internal PveAttackReceipts? AttackReceipts { get; init; }
+    internal LethalTankGuard? Emergency { get; init; }
+    internal bool ReceivesActionEffects => hook?.IsEnabled == true;
+    internal FloorHits? FloorHits { get; init; }
+    private int lastHeals, lastCleanses, lastRaises;
+    private long nextExpiry;
 
     private delegate void ReceiveActionEffectDelegate(
         uint casterEntityId,
@@ -116,6 +123,28 @@ public sealed unsafe class MonitorModule : IDisposable
 
     private void OnUpdate(IFramework _)
     {
+        if (AllianceReceipts is { } receipts && (receipts.Submitted | receipts.CleanseSubmitted | receipts.RaiseSubmitted) != 0)
+        {
+            var receiptTime = Environment.TickCount64;
+            if (receiptTime >= nextExpiry)
+            {
+                nextExpiry = receiptTime + 1000;
+                receipts.Expire(receiptTime);
+            }
+            if (lastCleanses != receipts.CleanseConfirmed || lastRaises != receipts.RaiseConfirmed)
+            {
+                lastCleanses = receipts.CleanseConfirmed;
+                lastRaises = receipts.RaiseConfirmed;
+                log.Information("[跨小队治疗] 康复回执 {Cleanses}/{CleanseRequests}，复活效果 {Raises}/{RaiseRequests}。",
+                    lastCleanses, receipts.CleanseSubmitted, lastRaises, receipts.RaiseSubmitted);
+            }
+            var count = receipts.Confirmed;
+            if (lastHeals != count)
+            {
+                lastHeals = count;
+                log.Information("[跨小队治疗] 收到治疗效果，累计 {Count} 次，已提交 {Requests} 次。", count, receipts.Submitted);
+            }
+        }
         if (pendingClear is { IsCompleted: true } cleared)
         {
             pendingClear = null;
@@ -183,6 +212,66 @@ public sealed unsafe class MonitorModule : IDisposable
         hook!.Original(casterEntityId, casterPtr, targetPos, header, effects, targetEntityIds);
         // Share the existing receiver. Never retain pointers, query game objects
         // or invoke a skill here. Party and action checks run on the framework.
+        if (Emergency?.History is { } tank && header != null && effects != null && targetEntityIds != null &&
+            header->ActionType == ActionTypeAction && header->NumTargets is > 0 and <= 32 && casterEntityId != tank.Player)
+        {
+            for (var i = 0; i < header->NumTargets; ++i)
+            {
+                if (targetEntityIds[i].ObjectId != tank.Player) continue;
+                // Multi-hit actions must not be mistaken for a single lethal hit.
+                var largest = 0;
+                foreach (var e in effects[i].Effects)
+                    largest = Math.Max(largest, PveAttackReceipts.DamageValue(e.Type, e.Param4, e.Value, e.Param3));
+                tank.Record(casterEntityId, header->ActionId, header->GlobalSequence, largest, Environment.TickCount64);
+                break;
+            }
+        }
+        if (AttackReceipts?.Watch(casterEntityId) is { } attacks && header != null && effects != null &&
+            targetEntityIds != null && header->ActionType == ActionTypeAction && header->NumTargets is > 0 and <= 32 &&
+            (header->ActionId is 7 or 8 || header->SourceSequence != 0))
+        {
+            Span<(ulong Id, int Damage)> hits = stackalloc (ulong, int)[header->NumTargets];
+            for (var i = 0; i < hits.Length; ++i)
+            {
+                var damage = 0;
+                foreach (var e in effects[i].Effects)
+                    damage += PveAttackReceipts.DamageValue(e.Type, e.Param4, e.Value, e.Param3);
+                hits[i] = (targetEntityIds[i].Id, damage);
+            }
+            attacks.Receive(Environment.TickCount64, header->ActionId, header->GlobalSequence,
+                header->AnimationTargetId.Id, hits);
+        }
+        if (AllianceReceipts is { } receipts && receipts.Watching(casterEntityId) &&
+            header != null && effects != null && targetEntityIds != null &&
+            header->ActionType == ActionTypeAction && header->SourceSequence != 0 &&
+            AllianceSupportPolicy.IsSupport(header->ActionId))
+        {
+            for (var i = 0; i < Math.Min(32, (int)header->NumTargets); ++i)
+            {
+                foreach (var effect in effects[i].Effects)
+                {
+                    if ((effect.Param4 & 0x80) != 0 ||
+                        !AllianceSupportPolicy.Confirms(header->ActionId, effect.Type, effect.Value)) continue;
+                    receipts.Receive(Environment.TickCount64, casterEntityId, header->ActionId,
+                        targetEntityIds[i].ObjectId, header->SourceSequence);
+                    break;
+                }
+            }
+        }
+        if (FloorHits is { Watching: true } floor && header != null && effects != null &&
+            targetEntityIds != null && header->ActionType == ActionTypeAction)
+        {
+            var now = Environment.TickCount64;
+            for (var i = 0; i < Math.Min(32, (int)header->NumTargets); ++i)
+            {
+                foreach (var effect in effects[i].Effects)
+                {
+                    if (!PveHpFloor.HitEffect(effect.Type, effect.Param4, effect.Value, effect.Param3)) continue;
+                    floor.Push(casterEntityId, targetEntityIds[i].Id, header->GlobalSequence, now);
+                    break;
+                }
+            }
+        }
         try { PvpObserver?.ObserveResult(casterEntityId, header, effects, targetEntityIds); }
         catch (Exception ex) { log.Debug("[PvP] 无法读取技能回执。{Error}", DiagnosticPrivacy.Error(ex)); }
         if (PvpObserver is { WatchingFocus: true } pvp && header != null && effects != null &&

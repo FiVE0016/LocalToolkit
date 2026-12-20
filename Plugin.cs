@@ -47,7 +47,7 @@ public sealed class Plugin : IDalamudPlugin
         IObjectTable objects, ITargetManager targets, IDataManager data,
         ICommandManager commands, IChatGui chat, IPluginLog log, IFramework framework,
         IAddonLifecycle lifecycle, IGameGui gameGui, IClientState clientState, ICondition condition, ISigScanner scanner,
-        IGameConfig gameConfig, IKeyState keys, IDutyState dutyState, IPartyList party)
+        IGameConfig gameConfig, IKeyState keys, IDutyState dutyState, IPartyList party, IJobGauges gauges)
     {
         this.commands = commands;
         var preferences = new ToolboxPreferences(LoadPreferences(pi, log), pi.SavePluginConfig);
@@ -93,7 +93,7 @@ public sealed class Plugin : IDalamudPlugin
         }
         catch (Exception ex) { log.Warning("悬崖保护未加载。{Error}", DiagnosticPrivacy.Error(ex)); }
         var partySupport = new PartySupport(preferences, framework, clientState, condition, objects, targets, party, data, log,
-            () => targetPriority?.SupportLock() ?? 0, () => sheathedAutomation?.IsPaused() == true);
+            () => targetPriority?.SupportLock() ?? 0, () => sheathedAutomation?.IsPaused() == true) { Gauges = gauges };
         try
         {
             movementCast = new MovementCastModule(pi, preferences, interop, framework, clientState, condition,
@@ -120,7 +120,8 @@ public sealed class Plugin : IDalamudPlugin
                 () => wrathTankTarget?.CombatAssistanceEnabled == true,
                 (locked, candidates) => wrathTankTarget?.ShouldPauseBossCombat(locked, candidates) == true,
                 (action, target, candidates) => wrathTankTarget?.RouteBossCombat(action, target, candidates) ?? target,
-                (action, target) => wrathTankTarget?.AllowFinalWrathAttack(action, target) != false);
+                (action, target) => wrathTankTarget?.AllowFinalWrathAttack(action, target) != false,
+                id => wrathTankTarget?.ExcludeEnemy(id) == true);
         }
         catch (Exception ex)
         {
@@ -133,6 +134,14 @@ public sealed class Plugin : IDalamudPlugin
                 targets, () => targetPriority?.AttackLock() ?? 0, () => targetPriority?.HasBorrowedTarget() == true,
                 (action, target) => combatApproach?.Request(action, target),
                 target => combatApproach?.PreferReachableTarget(target)) { PartySupport = partySupport };
+            if (targetPriority != null)
+            {
+                targetPriority.AttackFilter = wrathTankTarget;
+                targetPriority.Emergency = wrathTankTarget.Emergency;
+            }
+            log.Information("[致死保护] 预计单次致死时使用无敌 {Enabled}，无样本单次死刑保底 {Fallback}，含盾体力阈值 {Threshold}%。",
+                preferences.Current.LethalInvulnerability, preferences.Current.UnknownTankbusterFallback,
+                preferences.Current.UnknownTankbusterThreshold);
         }
         catch (Exception ex)
         {
@@ -180,7 +189,12 @@ public sealed class Plugin : IDalamudPlugin
                 ObserveTankDamage = () => wrathTankTarget?.Enabled == true,
                 TankDamage = (caster, enemy) => wrathTankTarget?.ObserveDamage(caster, enemy),
                 PvpObserver = pvpCombat,
+                AllianceReceipts = partySupport.AllianceReceipts,
+                FloorHits = wrathTankTarget?.FloorHits,
+                AttackReceipts = targetPriority?.AttackReceipts,
+                Emergency = wrathTankTarget?.Emergency,
             };
+            if (wrathTankTarget != null) wrathTankTarget.Emergency.ReceiverReady = monitor.ReceivesActionEffects;
             ppmonCommand = commands.AddHandler("/ppmon", new CommandInfo(monitor.OnCommand)
             {
                 HelpMessage = "LocalToolkit 身位诊断：on/off/clear/status",
@@ -191,6 +205,7 @@ public sealed class Plugin : IDalamudPlugin
             log.Warning(ex, "LocalToolkit: 身位诊断启动失败");
             monitor?.Dispose();
             monitor = null;
+            if (wrathTankTarget != null) wrathTankTarget.Emergency.ReceiverReady = false;
         }
 
         try

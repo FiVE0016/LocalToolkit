@@ -45,7 +45,7 @@ internal sealed unsafe partial class PvpCombatModule : IDisposable
     internal string ShortStatus => state;
     internal bool QuickOpen { get; set; }
     internal bool RotationEnabled { get; private set; }
-    internal string Status => $"{state}  本次指定攻击对象 {redirected} 次，自动提交 {submitted} 次，其中补充技能 {supplements} 次。"
+    internal string Status => $"{state} {RangeStatus()} 本次指定攻击对象 {redirected} 次，自动提交 {submitted} 次，其中补充技能 {supplements} 次。"
         + (wrathMode.Buttons == null ? "" :
             $" Wrath 跨模式纠正 {wrathMode.Corrections} 次，异模式预设剩余 {wrathMode.LastForeign}。")
         + (iconReady ? icon.Found ? $" 单体键{(icon.Rendering ? "显示" : "槽位")}过滤中，图标变化 {icon.Changes} 次，过滤 {icon.Suppressed} 次。" :
@@ -93,11 +93,15 @@ internal sealed unsafe partial class PvpCombatModule : IDisposable
         log.Information("[PvP] 战术增强 斩杀 {Execute}、预防 {Guard}、衔接 {Cadence}、集火 {Focus}、爆发 {Burst}、极限技 {Limit}、观察 {Watch}、撤退 {Retreat}、雷达 {Radar}、浮层 {Hud}。",
             options.PvpExecute, options.PvpPredictGuard, options.PvpFastCadence, options.PvpSmartFocus, options.PvpSmartBurst,
             options.PvpSmartLimit, options.PvpEnemyWatch, options.PvpRetreat, options.PvpRadar, options.PvpTacticalHud);
-        log.Information("[战场雷达] 大小 {Size}%，位置锁定 {Lock}，固定角度 {Angle}°，跟随镜头 {Follow}，进入射程提示音 {Sound}，音效 {SoundId}。",
-            options.PvpRadarSize, options.PvpRadarLocked, options.PvpRadarAngle, options.PvpRadarFollowCamera, options.PvpRadarSound, options.PvpRadarSoundId);
+        log.Information("[战场雷达] 布局 {Style}，大小 {Size}%，位置锁定 {Lock}，固定角度 {Angle}°，跟随镜头 {Follow}。",
+            options.PvpRadarStyle, options.PvpRadarSize, options.PvpRadarLocked, options.PvpRadarAngle, options.PvpRadarFollowCamera);
+        log.Information("[战场雷达] 提示 {Cues}，进入 {Enter}，退出 {Exit}，圈内每秒 {Stay}，相互独立 {Independent}，视线过滤 {Visible}。",
+            options.RadarCues, options.PvpRadarSoundId, options.PvpRadarExitSoundId, options.PvpRadarStaySoundId,
+            options.PvpRadarIndependentSounds, options.PvpRadarSoundVisibleOnly);
         log.Information("[战场雷达] 统一增减 {Offset} 米，独立射程 {Count} 个职业。",
             options.PvpRadarRangeOffset, options.PvpRadarRanges?.Count ?? 0);
-        log.Information("[PvP] 防御目标仅破防或预计致死时攻击 {AvoidGuarded}。", options.PvpAvoidGuarded);
+        log.Information("[PvP] 跳过防御 {AvoidGuarded}，大招只打已交防 {BurstAfterGuard}，手动按键保护 {Manual}。",
+            options.PvpAvoidGuarded, options.PvpBurstAfterGuard, options.PvpManualGuard);
         client.TerritoryChanged += OnZone;
         duties.DutyCompleted += OnCompleted;
         framework.Update += Update;
@@ -155,7 +159,7 @@ internal sealed unsafe partial class PvpCombatModule : IDisposable
         var mode = Preferences.Current.PvpWhileSheathed ? "收刀也输出" : "收刀暂停";
         var summary = RotationEnabled ? $"PvP 自动循环已开启，{mode}。" : "PvP 自动循环已关闭。";
         chat.Print(arg.Length == 0 || arg.Equals("status", StringComparison.OrdinalIgnoreCase)
-            ? summary + (Preferences.Current.PvpStartEnabled ? "登录和重载时自动开启。" : "登录和重载时保持关闭。") + Status : summary);
+            ? summary + "进入狼狱或单挑结束时关闭，进入对局或单挑开始时开启。" + Status : summary);
     }
 
     private bool InPvp() => client.IsLoggedIn && client.IsPvP && client.TerritoryType != 0 &&
@@ -244,6 +248,28 @@ internal sealed unsafe partial class PvpCombatModule : IDisposable
 
     private bool probeDistant, probeImmune;
 
+    // Secondary victims can be outside the spell's targeting range. InRadarReach
+    // checks native hostility and sight using the search range plus the actual splash radius.
+    private int AstrologianContacts(IPlayerCharacter player, Skill skill, Span<System.Numerics.Vector3> contacts,
+        ReadOnlySpan<uint> self)
+    {
+        var reach = RotationRange(skill.Range) + PvpAstrologianArea.Radius(skill.RowId);
+        var count = 0;
+        Span<uint> storage = stackalloc uint[64];
+        foreach (var obj in objects.CharacterManagerObjects)
+        {
+            if (obj is not IPlayerCharacter { IsDead: false, CurrentHp: > 0, Address: not 0 } enemy ||
+                enemy.GameObjectId is 0 or 0xE0000000 || enemy.GameObjectId == player.GameObjectId ||
+                !IsDuelOpponent(enemy.EntityId) ||
+                !InRadarReach(player, enemy, skill, reach)) continue;
+            var statuses = storage[..CopyEnemyStatuses(enemy, storage)];
+            if (!PvpAstrologianArea.Eligible(skill.RowId, statuses, self)) continue;
+            contacts[count++] = enemy.Position;
+            if (count == contacts.Length) break;
+        }
+        return count;
+    }
+
     // Never use virtual IDs for native range, line of sight or usability checks.
     private IBattleChara? Choose(IPlayerCharacter player, Skill skill, ulong preferred, bool automatic, float radius = 0,
         bool probe = false, bool role = false, bool finisher = false, ulong only = 0, bool opening = false,
@@ -258,6 +284,8 @@ internal sealed unsafe partial class PvpCombatModule : IDisposable
         var territory = client.TerritoryType;
         var config = Preferences.Current;
         var preferCurrent = config.PvpPreferSelected;
+        var reach = RotationRange(skill.Range);
+        var probeRange = ProbeRange(skill.Range);
         var tactics = (automatic || opening || finisher || !screamContacts.IsEmpty) && AllSkills;
         var useFocus = config.PvpFocusFire && WatchingFocus && territory == focusZone && territory != Den;
         var now = Environment.TickCount64;
@@ -265,12 +293,27 @@ internal sealed unsafe partial class PvpCombatModule : IDisposable
         if (manager == null) return null;
         Span<uint> own = stackalloc uint[64], effects = stackalloc uint[64];
         var self = own[..CopyStatuses(player, own)];
+        var actual = selfAction != 0 ? selfAction : warriorCircle != 0 ? warriorCircle : skill.RowId;
+        // A dash, Deployment Tactics or Southern Cross also accepts allies.
+        // Only a hostile-only button can prove that this is an enemy.
+        var hostileCheck = skill.CanTargetHostile && (skill.CanTargetParty || skill.CanTargetAlly ||
+            skill.CanTargetAlliance || skill.CanTargetSelf) ? BasicAttack(player.ClassJob.RowId) : skill.RowId;
+        if (hostileCheck == 0) return null;
+        var protect = (!routing || config.PvpManualGuard) && InPvpFight;
+        var checkBurst = protect && config.PvpBurstAfterGuard && PvpGuardImpact.CheckTarget(actual);
+        var impact = checkBurst || protect && config.PvpAvoidGuarded && !PvpMitigation.BypassesGuard(actual)
+            ? GuardImpact(actual) : 0;
         var summoner = (opening || automatic) && player.ClassJob.RowId == Smn.Job;
         var preserveRuin = summoner && self.Contains(Smn.FurtherRuin);
         var area = summoner && automatic && Smn.Radius(skill.RowId) > 0 &&
             (skill.ActionCategory.RowId == 4 || GcdRemaining(manager) == 0);
-        Span<System.Numerics.Vector3> contacts = stackalloc System.Numerics.Vector3[area ? 48 : 0];
+        // Only the initial automatic search ranks targets. A pinned execute or
+        // final recheck already has a single candidate and needs no extra scan.
+        var astroArea = fullAttack && automatic && tactics && only == 0 && player.ClassJob.RowId == 33 &&
+            PvpAstrologianArea.Radius(skill.RowId) != 0;
+        Span<System.Numerics.Vector3> contacts = stackalloc System.Numerics.Vector3[area || astroArea ? 48 : 0];
         if (area) contacts = contacts[..SummonerContacts(player, skill, contacts, self)];
+        else if (astroArea) contacts = contacts[..AstrologianContacts(player, skill, contacts, self)];
         Rank best = default, blocked = default, turnRank = default;
         IBattleChara? result = null, turn = null;
         foreach (var obj in objects.CharacterManagerObjects)
@@ -278,7 +321,7 @@ internal sealed unsafe partial class PvpCombatModule : IDisposable
             if (obj is not IBattleChara { IsTargetable: true, IsDead: false, Address: not 0, CurrentHp: > 0 } enemy ||
                 (only != 0 && enemy.GameObjectId != only) ||
                 enemy.GameObjectId == player.GameObjectId || enemy.GameObjectId is 0 or 0xE0000000 ||
-                !Eligible(territory, enemy is IPlayerCharacter, enemy is IBattleNpc npc ? npc.NameId : 0))
+                !EligibleEnemy(territory, enemy))
                 continue;
             var delta = enemy.Position - origin;
             var d = MathF.Sqrt(delta.X * delta.X + delta.Z * delta.Z);
@@ -287,7 +330,8 @@ internal sealed unsafe partial class PvpCombatModule : IDisposable
             if (warriorCircle != 0 && (!PvpWarriorPolicy.Covers(delta.Length(), enemy.HitboxRadius, radius) ||
                 WarriorMovingOut(enemy.GameObjectId, player.HitboxRadius, warriorCircle))) continue;
             var target = (GameObject*)enemy.Address;
-            if (warriorCircle == 0 && edge > skill.Range + 1)
+            if (hostileCheck != skill.RowId && !ActionManager.CanUseActionOnTarget(hostileCheck, target)) continue;
+            if (warriorCircle == 0 && edge > probeRange)
             {
                 // One nearby hostile just past the rifle's range distinguishes
                 // a retreating pack from empty terrain. Never cast on this probe.
@@ -296,9 +340,10 @@ internal sealed unsafe partial class PvpCombatModule : IDisposable
                 continue;
             }
             if (!ActionManager.CanUseActionOnTarget(skill.RowId, target)) continue;
-            var statuses = effects[..CopyStatuses(enemy, effects)];
+            var statuses = effects[..CopyEnemyStatuses(enemy, effects)];
             // Hard exclusion before preferred target, focus, execution and all fallback passes.
-            var actual = selfAction != 0 ? selfAction : warriorCircle != 0 ? warriorCircle : skill.RowId;
+            if (checkBurst && !guardWatch.CanSpend(enemy.EntityId, Environment.TickCount64, impact, actual, statuses, self))
+                continue;
             var guarded = config.PvpAvoidGuarded && PvpGuardPolicy.Guarded(statuses);
             var marked = actual == 29537 && statuses.Contains(3202u) && OwnKuzushi(enemy, player.EntityId);
             // Only a read-only Wrath probe may ask for a recommendation before the real skill is known.
@@ -315,8 +360,9 @@ internal sealed unsafe partial class PvpCombatModule : IDisposable
                 if (skill.RowId == 29537 && !marked)
                     for (var i = 0; i < statuses.Length; i++) if (statuses[i] == 3202) statuses[i] = 0;
                 var percent = Health(enemy);
-                if (!lf.Combat && (Awareness.Focus(enemy.EntityId) < 2 || percent > 50) ||
-                    !PvpAllLimits.Allow(skill.RowId, lf.Hp, percent, lf.Enemies, lf.Hurt, edge, self, statuses, lethalGuard: guarded))
+                if (!lf.Combat && skill.RowId != PvpAstrologianPolicy.Oracle && (Awareness.Focus(enemy.EntityId) < 2 || percent > 50) ||
+                    !PvpAllLimits.Allow(skill.RowId, lf.Hp, percent, lf.Enemies, lf.Hurt, edge, self, statuses,
+                        lethalGuard: guarded, offset: ActiveOffset))
                 {
                     if (preferCurrent && enemy.GameObjectId == preferred &&
                         ActionManager.GetActionInRangeOrLoS(skill.RowId, actor, target) == 0) return null;
@@ -325,7 +371,7 @@ internal sealed unsafe partial class PvpCombatModule : IDisposable
                 limitPriority = PvpTacticalPolicy.LimitPriority(skill.RowId, marked,
                     statuses.Contains(3054u) || statuses.Contains(3673u), percent);
             }
-            if (frontlinePull && !PvpWarriorPolicy.CanPull(edge, statuses, self)) continue;
+            if (frontlinePull && !PvpWarriorPolicy.CanPull(edge, statuses, self, ActiveOffset)) continue;
             if (skipGuard && !guarded && PvpPaladinPolicy.FullGuard(statuses) && !(preferCurrent && enemy.GameObjectId == preferred))
                 continue;
             // Wrath pauses on a protected target during Further Ruin. Prefer
@@ -336,7 +382,7 @@ internal sealed unsafe partial class PvpCombatModule : IDisposable
                 continue;
             }
             var taken = PvpMitigation.DamageTaken(skill.RowId, statuses, self);
-            if (opening && taken <= 0 && edge <= skill.Range) probeImmune = true;
+            if (opening && taken <= 0 && edge <= reach) probeImmune = true;
             var hp = EffectiveHp(enemy.CurrentHp, enemy.MaxHp, enemy.ShieldPercentage, taken);
             var vulnerable = (guarded || PvpMitigation.CanFocus(skill.RowId, statuses)) && taken > 0;
             var allies = useFocus && vulnerable
@@ -357,6 +403,8 @@ internal sealed unsafe partial class PvpCombatModule : IDisposable
                 leaving = WarriorMovingOut(enemy.GameObjectId, player.HitboxRadius, 0);
             var coverage = !area ? 0 : Smn.Protected(statuses) ? -1 :
                 Smn.Coverage(skill.RowId, hp, enemy.Position, contacts);
+            if (astroArea && taken > 0 && !PvpGuardPolicy.Guarded(statuses))
+                coverage = PvpAstrologianArea.Coverage(skill.RowId, enemy.Position, contacts);
             if (!screamContacts.IsEmpty)
             {
                 coverage = PvpWarriorPolicy.Coverage(enemy.GameObjectId, new(delta.X, delta.Z), statuses, screamContacts);
@@ -367,7 +415,8 @@ internal sealed unsafe partial class PvpCombatModule : IDisposable
             var window = tactics && vulnerable && (config.PvpSmartBurst || config.PvpSmartLimit && finisher) &&
                 hp <= 40000 && Awareness.Exposed(enemy.EntityId) ? 1 : 0;
             var rank = new Rank(hp, enemy.GameObjectId == preferred, edge, enemy.GameObjectId, allies, leaving,
-                coverage, lethal, window, limitPriority);
+                coverage, lethal, window, limitPriority, vulnerable && !guarded && impact > 0
+                    ? guardWatch.Priority(enemy.EntityId, Environment.TickCount64, impact) : 0);
             if (!rank.BetterThan(best, preferCurrent) ||
                 (role && !PvpAbilityPolicy.RoleAttack(skill.RowId, enemy.CurrentHp, enemy.MaxHp, hp))) continue;
             // For a self-centred WAR effect use the actual radius and sight,
@@ -385,17 +434,18 @@ internal sealed unsafe partial class PvpCombatModule : IDisposable
                 code = manager->GetActionStatus(ActionType.Action, skill.RowId, enemy.GameObjectId, false, false);
             if (code != 0)
             {
-                if (code == 562 && edge <= skill.Range) probeObstructed = true;
+                if (code == 562 && edge <= reach) probeObstructed = true;
                 if (rank.BetterThan(blocked, preferCurrent))
                 {
                     blocked = rank;
                     selectionFailure = code;
                 }
                 // An obstructed or distant enemy cannot displace a viable turn.
-                if (code == 565 && !role)
+                if (code == 565 && (!role || preferCurrent && rank.Current))
                 {
                     var dot = d > 0 ? (MathF.Sin(player.Rotation) * delta.X + MathF.Cos(player.Rotation) * delta.Z) / d : 1;
-                    if (rank.BetterTurnThan(turnRank, preferCurrent, code, skill.NeedToFaceTarget, skill.Range, dot))
+                    if (rank.BetterTurnThan(turnRank, preferCurrent, code, skill.NeedToFaceTarget,
+                            Math.Min(reach, skill.Range), dot))
                     {
                         // Two different 565 candidates may be behind the player.
                         // Don't let an obscured one monopolise the single turn.
@@ -415,7 +465,7 @@ internal sealed unsafe partial class PvpCombatModule : IDisposable
             result = enemy;
             if (preferCurrent && rank.Current) break;
         }
-        if (result != null || turn == null || role) return result;
+        if (turn == null || !turnRank.PreferTurnOver(best, preferCurrent)) return result;
         // A probe doesn't authorize a turn or cast. The actual recommendation
         // must pass its own checks, even when the opening attack is directional.
         if (probe) return turn;
@@ -437,9 +487,10 @@ internal sealed unsafe partial class PvpCombatModule : IDisposable
         try
         {
             if (!InPvp() || objects.LocalPlayer is not { IsDead: false, Address: not 0 } player) return true;
+            if (DuelBlocksPractice && !DuelTargetValid(0)) return true;
             // An unusable external PvE attack must not restart the manual
             // pause on every tick. Leave unrelated duty and utility actions alone.
-            if (client.IsPvPExcludingDen && button is > 0 and < SingleTarget &&
+            if (InPvpFight && button is > 0 and < SingleTarget &&
                 data.GetExcelSheet<Skill>().GetRowOrDefault(button) is
                     { IsPvP: false, CanTargetHostile: true, ActionCategory.RowId: 2 or 3 or 4 } wrong &&
                 wrong.ClassJob.RowId == player.ClassJob.RowId)
@@ -476,7 +527,10 @@ internal sealed unsafe partial class PvpCombatModule : IDisposable
                 deferred = (!soft && DeferManualPause(button, Preferences.Current.PvpTargeting, visible, target)) ||
                     (RotationEnabled && PvpMachinistPolicy.DeferInput(player.ClassJob.RowId, button, soft, visible, target));
             if (!deferred) holdUntil = now + 500;
-            if ((warrior || AllSkills) && PvpWarriorPolicy.ExplicitTarget(visible, target)) return true;
+            // A macro or explicit object may differ from the selected enemy.
+            // Keep it for the independent manual check instead of reranking it.
+            if ((warrior || AllSkills || Preferences.Current.PvpManualGuard && InPvpFight) &&
+                PvpWarriorPolicy.ExplicitTarget(visible, target)) return true;
             if (!Preferences.Current.PvpTargeting || now < failedUntil || button is 0 or > SingleTarget ||
                 !CanQueryActions() || hasSoftTarget()) return true;
             routing = true;
@@ -500,7 +554,7 @@ internal sealed unsafe partial class PvpCombatModule : IDisposable
                         data.GetExcelSheet<Skill>().GetRowOrDefault(hint) is not { } row ||
                         !IsHostile(row, player.ClassJob.RowId, false);
                 }
-                if (visibleTarget() != visible || hasSoftTarget()) return false;
+                if (visibleTarget() != visible || hasSoftTarget() || !DuelTargetValid(plan.Enemy)) return false;
                 // Forward the resolved real action. Passing the virtual button again
                 // would reuse Wrath's cached recommendation for the visible target.
                 button = plan.Action;
@@ -514,6 +568,7 @@ internal sealed unsafe partial class PvpCombatModule : IDisposable
                     !IsHostile(row, player.ClassJob.RowId, false)) return true;
                 var selected = Choose(player, row, visible, false);
                 if (selected == null) return !unselected;
+                if (!DuelTargetValid(selected.GameObjectId)) return false;
                 target = selected.GameObjectId;
                 empty = visible == 0;
             }

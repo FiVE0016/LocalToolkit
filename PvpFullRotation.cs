@@ -5,8 +5,8 @@ namespace LocalToolkit;
 // Common actions, party support, role slot and limits have separate passes.
 internal static class PvpFullRotation
 {
-    internal static bool Enabled(bool rotation, bool full, bool match, uint zone, bool complete) =>
-        rotation && full && match && zone is not (0 or PvpTargetPolicy.Den) && !complete;
+    internal static bool Enabled(bool rotation, bool full, bool match, uint zone, bool complete, bool duel = false) =>
+        rotation && full && zone != 0 && (zone == PvpTargetPolicy.Den ? duel : match) && !complete;
 
     internal static ReadOnlySpan<uint> Buttons(uint job) => job switch
     {
@@ -16,7 +16,7 @@ internal static class PvpFullRotation
         37 => [29106, 29123, 29102, 41511, 29128],
         24 => [29228, 29229, 29226, 29223],
         28 => [29716, 29233, 29234, 29237, 29231],
-        33 => [29245, 41503, 29253, 29244, 41506, 29242],
+        33 => [41503, 29245, 29253, 29244, 29242, 41506],
         40 => [29262, 29261, 29259, 29260, 29258, 29256],
         20 => [29484, 29481, 41448, 41509, 29482],
         22 => [29494, 29493, 29496, 29491, 29490],
@@ -62,8 +62,8 @@ internal static class PvpFullRotation
 
     internal static uint Parent(uint id) => id switch
     {
-        29225 => 29224, 41501 => 41502, 29508 => 29507, 29247 => 29245, 29254 => 29253,
-        41504 => 41503, 39212 => 39211, 29499 => 29497, 41467 => 29401, 41480 or 41481 => 29662,
+        29225 => 29224, 41501 => 41502, 29508 => 29507, 29246 or 29247 or 29248 => 29245, 29254 => 29253,
+        41504 or 41505 => 41503, 41507 => 41506, 39212 => 39211, 29499 => 29497, 41467 => 29401, 41480 or 41481 => 29662,
         29516 => 29515, 41437 => 29097, 41508 => 29255, 29469 => 29130, 41458 or 29554 => 29553,
         29548 => 29547, 29267 => 29266, 39173 => 39166, 39216 => 39215,
         >= 39179 and <= 39182 => 39183,
@@ -83,7 +83,7 @@ internal static class PvpFullRotation
         ready > 0 && now - ready is >= 0 and <= 350 && lastPress > 0 &&
         now - lastPress is >= 0 and <= 300 && now - lastReservation >= 400;
 
-    internal static bool Movement(uint id, float distance, int hp, int targetHp, float facing, bool bound)
+    internal static bool Movement(uint id, float distance, int hp, int targetHp, float facing, bool bound, int offset = 0)
     {
         if (!float.IsFinite(distance) || distance < 0 || hp <= 0 || targetHp <= 0 || bound && id != 29494)
             return false;
@@ -96,7 +96,7 @@ internal static class PvpFullRotation
         {
             29084 or 29493 or 29229 or 29667 or 29510 or 29707 => distance <= 5 || hp >= 45 || targetHp <= 30,
             29079 => hp >= 50 && (distance > 5 || hp >= 75),
-            29660 => distance is > 15 and <= 25 && hp >= 70 && targetHp <= 30,
+            29660 => distance > 15 && distance <= PvpRadarRange.Search(25, offset) && hp >= 70 && targetHp <= 30,
             29261 => distance > 5 && hp >= 65 && targetHp <= 45,
             29513 => distance is > 5 and <= 20 && hp >= 50,
             29532 => hp >= 45,

@@ -7,6 +7,7 @@ using Skill = Lumina.Excel.Sheets.Action;
 using Full = LocalToolkit.PvpFullRotation;
 using War = LocalToolkit.PvpWarriorPolicy;
 using Smn = LocalToolkit.PvpSummonerPolicy;
+using Ast = LocalToolkit.PvpAstrologianPolicy;
 
 namespace LocalToolkit;
 
@@ -15,6 +16,7 @@ internal sealed unsafe partial class PvpCombatModule
     private IPlayerCharacter? PartyMember(IPlayerCharacter player, int i)
     {
         if (i < 0) return player;
+        if (InDuel) return null;
         if (party[i] is not { EntityId: > 0 and not 0xE0000000 } info || info.EntityId == player.EntityId) return null;
         return objects.SearchById(info.EntityId) is IPlayerCharacter
             { IsDead: false, IsTargetable: true, CurrentHp: > 0, Address: not 0 } ally ? ally : null;
@@ -29,44 +31,63 @@ internal sealed unsafe partial class PvpCombatModule
         return count;
     }
 
-    private bool TrySupport(ActionManager* manager, Field f, ReadOnlySpan<uint> self)
+    private readonly record struct Aid(uint Action, ulong Target, int Priority, bool Moves);
+
+    private Aid SelectSupport(ActionManager* manager, Field f, ReadOnlySpan<uint> self, ReadOnlySpan<uint> actions)
     {
-        if (f.Now < nextSupport || !f.Combat && f.Distance > 30 && f.Hurt == 0 && f.Job is not (38 or 40))
-            return false;
+        var ast = f.Job == Ast.Job;
+        if (f.Now < nextSupport || !ast && !f.Combat && f.Distance > 30 && f.Hurt == 0 && f.Job is not (38 or 40))
+            return default;
         var sheet = data.GetExcelSheet<Skill>();
         Span<uint> storage = stackalloc uint[64];
-        foreach (var id in PvpHealerSupport.Actions(f.Job))
+        Aid best = default;
+        var preferred = f.SelectedAlly?.GameObjectId ?? 0;
+        foreach (var id in actions)
         {
             if (sheet.GetRowOrDefault(id) is not { } row || !CanTry(manager, f, row) ||
                 !row.IsRoleAction && !Preferences.Current.PvpAutoAbilities ||
-                manager->GetAdjustedActionId(Full.Parent(id)) != id || row.TargetArea ||
+                (ast && !row.IsRoleAction ? AstButton(manager, Full.Parent(id)) :
+                    manager->GetAdjustedActionId(Full.Parent(id))) != id || row.TargetArea ||
+                ast && id is Ast.Benefic or Ast.DoubleBenefic && ActionManager.MemberFunctionPointers.UseActionLocation == null ||
                 id == 43255 && f.Player.CurrentMp < 2000) continue;
-            var hurt = row.EffectRange is > 0 and < 25 ? HurtParty(f.Player, row.EffectRange) : f.Hurt;
-            var score = int.MaxValue;
-            IPlayerCharacter? winner = null;
-            for (var i = -1; i < Math.Min(8, party.Length); ++i)
+            var hurt = ast ? row.EffectRange == 20 ? f.Group.Hurt20 : f.Group.Hurt15 :
+                row.EffectRange is > 0 and < 25 ? HurtParty(f.Player, row.EffectRange) : f.Hurt;
+            // Try the selected ally first. Failed checks leave normal triage intact.
+            for (var i = preferred != 0 ? -2 : -1; i < Math.Min(8, party.Length); ++i)
             {
-                var mine = i < 0;
+                var mine = i == -1;
                 if (mine ? !row.CanTargetSelf : !row.CanTargetParty) continue;
-                if (PartyMember(f.Player, i) is not { } ally) continue;
+                var ally = i == -2 ? f.SelectedAlly : PartyMember(f.Player, i);
+                if (ally == null || i >= 0 && ally.GameObjectId == preferred) continue;
                 var hp = Health(ally);
                 var edge = mine ? 0 : Edge(f.Player, ally);
-                var rank = id is 29431 or 29264 ? (mine ? 200 : 100 - hp) : hp;
-                if (rank >= score || edge > row.Range || !PvpHealerSupport.Allow(id, f.Hp, hp, mine, hurt,
-                    f.Enemies, edge, self, storage[..CopyStatuses(ally, storage)])) continue;
-                if (!mine && (!ActionManager.CanUseActionOnTarget(id, (GameObject*)ally.Address) ||
-                    ActionManager.GetActionInRangeOrLoS(id, (GameObject*)f.Player.Address, (GameObject*)ally.Address) != 0))
-                    continue;
+                var rank = ast ? Ast.Priority(id, hp, mine, f.Group) :
+                    id is 29431 or 29264 ? (mine ? 200 : 100 - hp) : hp;
+                if (!PvpHealerSupport.BetterRecipient(preferred, ally.GameObjectId, rank, best.Target, best.Priority) ||
+                    edge > RotationRange(row.Range) ||
+                    !PvpHealerSupport.Allow(id, f.Hp, hp, mine, hurt, f.Enemies, edge, self,
+                        storage[..CopyStatuses(ally, storage)], f.Group, preferred: i == -2, offset: ActiveOffset)) continue;
+                if (!mine && !CanAid(f.Player, ally, row)) continue;
                 if (manager->GetActionStatus(ActionType.Action, id, ally.GameObjectId) != 0) continue;
-                (winner, score) = (ally, rank);
+                best = new(id, ally.GameObjectId, rank, row.AffectsPosition);
+                if (i == -2) break;
             }
-            if (winner == null || !SendFull(manager, f, new(id, winner.GameObjectId, 0))) continue;
-            nextSupport = f.Now + 650;
-            retryFull[id] = f.Now + (id is 29234 or 29431 or 29264 ? 12000 : 1200);
-            if (row.AffectsPosition) nextMove = f.Now + 1300;
-            return true;
         }
-        return false;
+        return best;
+    }
+
+    private bool SendSupport(ActionManager* manager, Field f, Aid aid)
+    {
+        var before = submitted;
+        var id = aid.Action;
+        if (!SendFull(manager, f, new(id, aid.Target, 0, SupportOnly: true,
+                ExactHeal: f.Job == Ast.Job && id is Ast.Benefic or Ast.DoubleBenefic,
+                SelectedAid: aid.Target == f.SelectedAlly?.GameObjectId))) return false;
+        if (submitted == before) return true; // Rejection consumes this tick, not the other heals.
+        nextSupport = f.Now + 650;
+        retryFull[id] = f.Now + (id is 29234 or 29431 or 29264 ? 12000 : 1200);
+        if (aid.Moves) nextMove = f.Now + 1300;
+        return true;
     }
 
     private bool TryLimits(ActionManager* manager, Field f, ReadOnlySpan<uint> self)
@@ -74,11 +95,11 @@ internal sealed unsafe partial class PvpCombatModule
         var sheet = data.GetExcelSheet<Skill>();
         foreach (var id in PvpAllLimits.Actions(f.Job))
         {
-            if (!f.Combat && !PvpTacticalPolicy.OpeningLimit(id)) continue;
+            if (!f.Combat && id != Ast.Oracle && !PvpTacticalPolicy.OpeningLimit(id)) continue;
             if (PvpAllLimits.IsLimit(id) && !f.FullGauge || sheet.GetRowOrDefault(id) is not { } row ||
                 !CanTry(manager, f, row)) continue;
             var parent = Full.Parent(id);
-            if (parent != id && manager->GetAdjustedActionId(parent) != id) continue;
+            if (parent != id && (f.Job == Ast.Job ? AstButton(manager, parent) : manager->GetAdjustedActionId(parent)) != id) continue;
             if (id is 29554 or 39173 or 29469)
             {
                 var buff = id == 29554 ? 2863u : id == 39173 ? 4094u : 3052u;
@@ -86,8 +107,14 @@ internal sealed unsafe partial class PvpCombatModule
                 if (effect == null || !PvpAllLimits.Finish(id, effect.Param & 255, effect.RemainingTime)) continue;
             }
             if (id == 41498 && row.CanTargetSelf && (f.Hurt >= 2 || f.Hp <= 45) &&
-                PvpAllLimits.Allow(id, f.Hp, 0, f.Enemies, f.Hurt, f.Distance, self, []) &&
-                SendFull(manager, f, new(id, f.Player.GameObjectId, 0))) return true;
+                PvpAllLimits.Allow(id, f.Hp, 0, f.Enemies, f.Hurt, f.Distance, self, []))
+            {
+                if (f.SelectedAlly is { } ally && CanAid(f.Player, ally, row) &&
+                    SendFull(manager, f, new(id, ally.GameObjectId, 0, SupportOnly: true, SelectedAid: true))) return true;
+                if (f.SelectedEnemy != null && (TryOffensiveButton(manager, f, self, id, limit: true,
+                        selectedOnly: true) || waitingForTurn)) return true;
+                if (SendFull(manager, f, new(id, f.Player.GameObjectId, 0, SupportOnly: true))) return true;
+            }
             if (TryOffensiveButton(manager, f, self, id, limit: true)) return true;
             if (waitingForTurn) return true;
         }
@@ -95,7 +122,7 @@ internal sealed unsafe partial class PvpCombatModule
     }
 
     private bool TryOffensiveButton(ActionManager* manager, Field f, ReadOnlySpan<uint> self, uint id,
-        bool limit = false, ulong executeOn = 0)
+        bool limit = false, ulong executeOn = 0, bool selectedOnly = false)
     {
         if (data.GetExcelSheet<Skill>().GetRowOrDefault(id) is not { } row || !CanTry(manager, f, row) ||
             !limit && (PvpAllLimits.IsLimit(id) || row.ActionCategory.RowId == 15)) return false;
@@ -103,22 +130,42 @@ internal sealed unsafe partial class PvpCombatModule
         if (PvpTacticalPolicy.PauseEngage(ShouldAvoidEngage, row.AffectsPosition || Full.Forward(id),
                 Full.Retreat(id), pull)) return false;
         var openPull = pull && f.ZoneUse == 18 && Preferences.Current.PvpWarriorFrontlinePull;
-        if (pull && ((!openPull && !f.Combat) || f.Distance <= 5 || self.Contains(4284u))) return false;
+        var pullTarget = pull && f.SelectedEnemy is { } picked && Edge(f.Player, picked) is > 5 and var pullEdge &&
+            pullEdge <= RotationRange(row.Range)
+            ? picked : null;
+        if (pull && ((!openPull && !f.Combat) || f.Distance <= 5 && pullTarget == null || self.Contains(4284u))) return false;
         if (pull && !openPull && f.ZoneUse == 18 && manager->GetAdjustedActionId(War.Rend) == War.Rend &&
-            f.Nearest != null && manager->GetActionStatus(ActionType.Action, War.Rend, f.Nearest.GameObjectId) is 0 or 565)
+            (pullTarget ?? f.Nearest) is { } rendTarget &&
+            manager->GetActionStatus(ActionType.Action, War.Rend, rendTarget.GameObjectId) is 0 or 565)
             return false;
-        var useContact = Preferences.Current.PvpAvoidGuarded && PvpGuardPolicy.NeedsEnemy(id, f.Hp, f.Hurt);
+        var reserve = Preferences.Current.PvpBurstAfterGuard && PvpGuardImpact.Reserve(id) &&
+            (id != 29483 || PvpGuardPolicy.NeedsEnemy(id, f.Hp, f.Hurt));
+        var useContact = reserve && (!row.CanTargetHostile || row.TargetArea) ||
+            Preferences.Current.PvpAvoidGuarded && PvpGuardPolicy.NeedsEnemy(id, f.Hp, f.Hurt);
         var enemy = (IBattleChara?)(useContact ? f.OpenTarget : f.Nearest);
-        if (useContact && f.Nearest != null && f.Nearest != f.OpenTarget &&
+        var selectedContact = (!row.CanTargetHostile || row.TargetArea) && id != 41457 &&
+            (useContact || PvpGuardPolicy.NeedsEnemy(id, f.Hp, f.Hurt) || id is 29266 or 29267) &&
+            SelectedContact(f, row, self);
+        if (id == 41457 && useContact)
+        {
+            var marked = MarkedVictim(f.Player.EntityId, 3206);
+            if (marked == 0 || !GuardAllowsAction(id, marked)) return false;
+            enemy = objects.SearchById(marked) as IBattleChara;
+        }
+        else if (selectedContact)
+            enemy = f.SelectedEnemy;
+        else if (reserve && (!row.CanTargetHostile || row.TargetArea))
+            enemy = BurstContact(f, id, self);
+        else if (!reserve && useContact && f.Nearest != null && f.Nearest != f.OpenTarget &&
             CanFinishGuarded(id, f.Nearest)) enemy = f.Nearest;
         if (useContact && enemy == null) return false;
         if (row.CanTargetHostile && !row.TargetArea)
         {
-            if (enemy == null || f.Distance > row.Range + 1) return false;
+            if (enemy == null || f.Distance > ProbeRange(row.Range)) return false;
             // Probe without turning until the resolved action is actually usable.
             enemy = Choose(f.Player, row, f.Visible, true, probe: true, opening: true,
                 skipGuard: !limit && !PvpMitigation.BypassesGuard(id), frontlinePull: pull, fullAttack: true,
-                only: executeOn, limitField: limit ? f : null);
+                only: selectedOnly || pullTarget != null ? f.Visible : executeOn, limitField: limit ? f : null);
             if (enemy == null && executeOn == 0 && !pull && !limit && !PvpMitigation.BypassesGuard(id) && !row.AffectsPosition)
                 enemy = Choose(f.Player, row, f.Visible, true, probe: true, opening: true, fullAttack: true);
             if (enemy == null) return false;
@@ -126,7 +173,7 @@ internal sealed unsafe partial class PvpCombatModule
         else if (!row.CanTargetSelf && !row.TargetArea) return false;
         var distance = enemy == null ? float.PositiveInfinity : Edge(f.Player, enemy);
         Span<uint> buffer = stackalloc uint[64];
-        var effects = buffer[..(enemy == null ? 0 : CopyStatuses(enemy, buffer))];
+        var effects = buffer[..(enemy == null ? 0 : CopyEnemyStatuses(enemy, buffer))];
         if (executeOn != 0 && (enemy == null || enemy.GameObjectId != executeOn ||
             !Preferences.Current.PvpAvoidGuarded && !PvpMitigation.CanFocus(id, effects) ||
             !PvpExecution.Lethal(id, PvpTargetPolicy.EffectiveHp(enemy.CurrentHp, enemy.MaxHp, enemy.ShieldPercentage,
@@ -139,11 +186,13 @@ internal sealed unsafe partial class PvpCombatModule
         {
             if (!PvpAllLimits.Allow(id, f.Hp, targetHp, f.Enemies, f.Hurt, distance, self, effects,
                     lethalGuard: Preferences.Current.PvpAvoidGuarded && row.CanTargetHostile &&
-                        PvpGuardPolicy.Guarded(effects))) return false;
+                        PvpGuardPolicy.Guarded(effects), offset: ActiveOffset)) return false;
         }
         else
         {
             if (enemy == null || !Full.Utility(id, f.Hp, targetHp, f.Enemies, distance, self, effects)) return false;
+            if (id == Ast.Macrocosmos && f.Group.Enemies20 < 2 && f.Group.Hurt20 == 0 && targetHp > 35) return false;
+            if (id == 41506 && (f.Hp < 75 || targetHp > 35 || f.Group.Enemies20 >= 2 || f.Group.NeedsHealing)) return false;
             if (id == 41457 && f.Player.StatusList.Any(s => s.StatusId == 4308 && s.RemainingTime > 1.2f) &&
                 targetHp > 15) return false;
             if (id == 39189 && manager->GetActionStatus(ActionType.Action, 39185, f.Player.GameObjectId) == 0)
@@ -166,7 +215,7 @@ internal sealed unsafe partial class PvpCombatModule
                 var delta = enemy.Position - f.Player.Position;
                 var along = MathF.Sin(f.Player.Rotation) * delta.X + MathF.Cos(f.Player.Rotation) * delta.Z;
                 var dot = along / Math.Max(.01f, new Vector2(delta.X, delta.Z).Length());
-                if (!Full.Movement(id, distance, f.Hp, targetHp, dot, self.Contains(1345u))) return false;
+                if (!Full.Movement(id, distance, f.Hp, targetHp, dot, self.Contains(1345u), ActiveOffset)) return false;
                 if (Full.Forward(id) || id == 29494)
                 {
                     var length = id == 29494 ? -15 : id == 29430 ? 10 : 15;
@@ -175,7 +224,7 @@ internal sealed unsafe partial class PvpCombatModule
                 }
             }
         }
-        if (row.TargetArea) return FullGround(manager, f, row, enemy);
+        if (row.TargetArea) return FullGround(manager, f, row, enemy, selectedContact);
         var target = f.Player.GameObjectId;
         if (row.CanTargetHostile)
         {
@@ -200,33 +249,49 @@ internal sealed unsafe partial class PvpCombatModule
         return true;
     }
 
-    private bool FullGround(ActionManager* manager, Field f, Skill row, IBattleChara? enemy)
+    private bool FullGround(ActionManager* manager, Field f, Skill row, IBattleChara? enemy, bool selectedContact)
     {
         var id = row.RowId;
         if (ActionManager.MemberFunctionPointers.UseActionLocation == null ||
-            manager->GetActionStatus(ActionType.Action, id) != 0 || manager->GetAdjustedActionId(id) != id) return false;
+            manager->GetActionStatus(ActionType.Action, id) != 0 ||
+            (id == 41507 ? AstButton(manager, Full.Parent(id)) : manager->GetAdjustedActionId(id)) != id) return false;
         var origin = f.Player.Position;
         var aim = origin;
+        // Returning to a previously saved position does not search for a target.
+        var placement = id is 41507 or 29551 ? row.Range : Math.Min(row.Range, RotationRange(row.Range));
         switch (id)
         {
             case 29513:
             case Smn.Comet:
-                if (enemy == null || Edge(f.Player, enemy) > row.Range) return false;
+                if (enemy == null || Edge(f.Player, enemy) > placement) return false;
                 var offset = enemy.Position - origin;
-                aim += offset * Math.Min(1, (row.Range - .25f) / Math.Max(.1f, offset.Length()));
+                aim += offset * Math.Min(1, (placement - .25f) / Math.Max(.1f, offset.Length()));
                 break;
             case 41507:
             case 29551:
                 if (f.Now >= returnUntil || id != returnAction) return false;
                 aim = returnPoint;
                 break;
-            case 29237: case 29266: case 29267: case 39215: case 29094:
+            case 29237: case 29266: case 29267:
+                if (f.SelectedAlly is { } ally && InParty(ally) &&
+                    Vector3.DistanceSquared(origin, ally.Position) <= placement * placement)
+                    aim = ally.Position;
+                else if (id != 29237 && selectedContact && enemy != null &&
+                    Vector3.DistanceSquared(origin, enemy.Position) <= placement * placement)
+                    aim = enemy.Position;
+                break;
+            case 39215: case 29094:
                 break;
             default: return false;
         }
-        if (!TryPvpGround(origin, aim, Math.Max(1f, row.Range), out var point) || !CanSendFull(manager, f))
+        var placed = TryPvpGround(origin, aim, Math.Max(1f, placement), out var point);
+        if (!placed && aim != origin && id is 29237 or 29266 or 29267)
+            placed = TryPvpGround(origin, origin, placement, out point);
+        if (!placed || !CanSendFull(manager, f) ||
+            !DuelTargetValid(enemy?.GameObjectId ?? 0))
             return false;
-        if (Preferences.Current.PvpAvoidGuarded && PvpGuardPolicy.NeedsEnemy(id, f.Hp, f.Hurt) &&
+        if ((Preferences.Current.PvpAvoidGuarded && PvpGuardPolicy.NeedsEnemy(id, f.Hp, f.Hurt) ||
+             Preferences.Current.PvpBurstAfterGuard && PvpGuardImpact.Reserve(id)) &&
             (enemy == null || !GuardAllowsAction(id, enemy.GameObjectId)))
             return false;
         if (id == 29237 && ActionManager.MemberFunctionPointers.GetExtraParamForSummonAction == null) return false;
@@ -238,7 +303,7 @@ internal sealed unsafe partial class PvpCombatModule
             nextTick = f.Now + 200;
             var seq = manager->LastUsedActionSequence;
             if (!RecordAttempt(manager, id, f.Now, seq,
-                manager->UseActionLocation(ActionType.Action, id, 0xE0000000UL, &point, extra, 0)))
+                manager->UseActionLocation(ActionType.Action, id, 0xE0000000UL, &point, extra, 0), enemy?.GameObjectId ?? 0))
             {
                 state = $"「{row.Name}」落点未被接受，继续检查其他技能。";
                 return true;

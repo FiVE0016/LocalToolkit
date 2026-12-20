@@ -37,6 +37,7 @@ internal sealed unsafe class WrathActionTargetAdapter(IDalamudPluginInterface pi
     private long nextWarning;
     private string? problem;
     private volatile bool useManualRoute;
+    internal Action<uint, ulong>? RotationRequested { get; init; }
 
     internal string? Hold(bool manualRoute = true)
     {
@@ -167,6 +168,7 @@ internal sealed unsafe class WrathActionTargetAdapter(IDalamudPluginInterface pi
         uint routeId, bool* areaTargeted, uint adjustedId)
     {
         var adapter = Volatile.Read(ref active);
+        var automatic = false;
         if (adapter?.patch is { Installed: true } patch && type == ActionType.Action && adjustedId is > 0 and < 1_000_000)
         {
             try
@@ -182,12 +184,19 @@ internal sealed unsafe class WrathActionTargetAdapter(IDalamudPluginInterface pi
                         return false;
                     }
                     targetId = routed;
+                    automatic = true;
                 }
             }
             catch (Exception error) { adapter.Warn(error); }
         }
 
-        return original(manager, type, actionId, targetId, extraParam, mode, routeId, areaTargeted);
+        var accepted = original(manager, type, actionId, targetId, extraParam, mode, routeId, areaTargeted);
+        if (accepted && automatic && adapter?.RotationRequested is { } notify)
+        {
+            try { notify(adjustedId, targetId); }
+            catch (Exception error) { adapter.Warn(error); }
+        }
+        return accepted;
     }
 
     private static bool IsAutomaticWrathCall(Assembly provider)

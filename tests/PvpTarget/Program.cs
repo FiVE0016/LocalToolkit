@@ -13,22 +13,36 @@ ExecutionReceiptTests.Run(Check);
 CadenceTests.Run(Check);
 AwarenessTests.Run(Check);
 RadarAlertTests.Run(Check);
+RadarColorTests.Run(Check);
 RadarLayoutTests.Run(Check);
 TacticalTests.Run(Check);
 MitigationTests.Run(Check);
 GuardPolicyTests.Run(Check);
+GuardImpactTests.Run(Check);
+GuardWatchTests.Run(Check);
+GuardBurstTests.Run(Check);
+DuelTests.Run(Check);
+GuardHitTests.Run(Check);
+ManualGuardTests.Run(Check);
 RecommendationTests.Run(Check);
 AbilityTests.Run(Check);
 WarriorTests.Run(Check);
 WarriorMovementTests.Run(Check);
 WarriorTimingTests.Run(Check);
 HealerSupportTests.Run(Check);
+AstrologianTests.Run(Check);
+AstrologianAreaTests.Run(Check);
 AllLimitsTests.Run(Check);
 FullRotationTests.Run(Check);
 PaladinTests.Run(Check);
 TacticsTests.Run(Check);
 MachinistTests.Run(Check);
 SummonerTests.Run(Check);
+ManualGroundTests.Run();
+SelectedTargetTests.Run(Check);
+RotationRangeTests.Run(Check);
+ScatterRangeTests.Run(Check);
+GroundRangeTests.Run(Check);
 IconTests.Run(Check);
 FinisherTests.Run();
 ScatterTests.Run();
@@ -71,7 +85,7 @@ Check(!Eligible(match, false, 541), "no dummy in a match");
 Check(!Eligible(match, false, 0), "exclude pets and other NPCs");
 Check(Eligible(250, false, 541), "training dummy in the Wolves' Den");
 Check(!Eligible(250, false, 540), "exclude other NPCs in the Den");
-Check(!Eligible(250, true, 0) && !Eligible(250, true, 541), "never pick players in the Den");
+Check(!Eligible(250, true, 0) && !Eligible(250, true, 541), "never pick players during dummy practice");
 
 bool Rotate(bool enabled = true, bool pvp = true, uint zone = match, bool practice = false, bool drawn = true,
     bool casting = false, bool queued = false, bool locked = false, bool guarding = false, bool manual = false) =>
@@ -97,8 +111,8 @@ foreach (var start in new[] { false, true })
     Check(SessionEnabled(false, true, start, !start) == start, "login or reload applies startup preference");
     Check(!SessionEnabled(true, false, start, true), "logout disables live rotation");
     Check(!SessionEnabled(false, false, start, true), "no startup on title screen");
-    Check(!SessionEnabled(true, true, start, false), "manual off survives zoning and new matches");
-    Check(SessionEnabled(true, true, start, true), "manual on survives zoning and new matches");
+    Check(!SessionEnabled(true, true, start, false), "login defaults cannot undo a live pause");
+    Check(SessionEnabled(true, true, start, true), "login defaults cannot stop a live rotation");
 }
 var macroArgument = ToggleMacro[(ToggleMacro.IndexOf(' ') + 1)..];
 foreach (var initial in new[] { false, true })

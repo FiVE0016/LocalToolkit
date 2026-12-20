@@ -42,6 +42,6 @@ internal static class PvpGuardPolicy
             29412 or 29422 or >= 29423 and <= 29427 or 29469 or 29470 or 29481 or
             29496 or 29497 or 29499 or 29513 or 29514 or 29526 or 29527 or 29528 or
             29657 or 29673 or 29736 or 39186 or 41433 or 41438 or 41442 or 41470 or
-            41505 or 41511 or 43243 or 43252,
+            41457 or 41505 or 41511 or 43243 or 43252,
     };
 }

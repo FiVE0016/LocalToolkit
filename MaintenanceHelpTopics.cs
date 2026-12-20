@@ -33,7 +33,7 @@ internal static class MaintenanceHelpTopics
         "Daily Routines 兼容与安装更新",
         "当工具箱先用 Harmony 接入其他插件时，Daily 初始化可能报空引用。卫月有时仍会显示「已加载」，但 Daily 的模块列表为空。游戏外给无关方法加补丁也能复现，具体哪个对象为空尚未确认。",
         [
-            "平时无需勾选。工具箱会等卫月报告 Daily 加载完成，再接入 BossMod、WrathCombo 界面汉化和战斗联动。窗口管理与独立的资源补译照常工作。",
+            "平时无需勾选。工具箱会等卫月报告 Daily 加载完成，再接入界面汉化和战斗联动。窗口管理与独立的资源补译照常工作。",
             "要安装、更新或重新启用 Daily，先在「维护 → Daily Routines 兼容」勾选「安装与更新模式」，完整退出游戏再启动。当前进程一旦用过补丁，只关闭工具箱也可能继续报错。",
             "在新进程完成安装或更新，打开 Daily 确认能看到模块列表，再取消勾选。联动会自动恢复，未取消时会一直暂停。",
             "若列表仍为空，在卫月日志查找「Daily 兼容」和「实例化模块时发生错误」，核对 Daily 与工具箱接入的先后顺序。",
@@ -95,6 +95,24 @@ internal static class MaintenanceHelpTopics
                 "将卫月语言设为简体中文，再在「插件汉化 → 界面汉化」勾选 WrathCombo。",
                 "打开常用职业页检查效果。调试页第一次打开时才加载对应文字。原有技能设置与按键绑定保持不变。",
             ]),
+        ["AutoRetainer"] = new(
+            "AutoRetainer 界面汉化",
+            "翻译雇员、舰艇、多角色模式、设置和异常提示。首次接入时默认开启。",
+            [
+                "在「插件汉化 → 界面汉化」勾选 AutoRetainer。取消勾选即可恢复英文。",
+                "要了解为什么自动循环被关闭，可在 AutoRetainer 的「高级 → 专家设置 → 插件联动」查看多角色模式设置。汉化不会替你更改该选项。",
+                "AutoRetainer 仍按原方式更新。更新后工具箱会核对界面，发生变化的部分保留原文。可点击「重新检查兼容性」查看状态。",
+            ],
+            Scope: "只改当前界面的显示文字。保留角色、雇员、方案名称、命令和原插件设置。"),
+        ["LazyLoot"] = new(
+            "LazyLoot 掷骰界面汉化",
+            "翻译掷骰设置、物品和副本规则、聊天与弹窗结果、服务器信息栏及诊断提示。",
+            [
+                "在「插件汉化 → 界面汉化」勾选 LazyLoot。输入 /lazy 打开设置，进入「自动掷骰 FULF」查看当前规则。",
+                "「需求」「贪婪」「放弃」沿用原有选项顺序。「不操作」会保留手动掷骰的机会。",
+                "取消勾选可恢复原文。原插件更新后，工具箱会跳过未能核对的部分。",
+            ],
+            Scope: "此开关只改变显示文字，保留掷骰规则、延迟、每周获取限制和原命令。"),
         ["Questionable"] = new(
             "QST 任务插件补译",
             "为 Questionable 的简体中文词典补充已收录的界面用语。",
@@ -120,7 +138,7 @@ internal static class MaintenanceHelpTopics
 
     internal static readonly HelpTopic Translations = new(
         "插件汉化与重新检查兼容性",
-        "管理 BossMod 和 WrathCombo 的界面汉化，以及 QST、AutoHook 和 Character Panel Refined 的简中补译。",
+        "管理 BossMod、WrathCombo、AutoRetainer 和 LazyLoot 的界面汉化，以及 QST、AutoHook 和 Character Panel Refined 的简中补译。",
         [
             "输入 /windowfix，打开「插件汉化」。在插件名称上悬停可查看已接入的版本。",
             "在「界面汉化」勾选 WrathCombo，同时启用职业配置、自动循环、自定义技能等界面汉化和预设补译。WrathCombo 跟随卫月语言，请在卫月中选择简体中文。调试页首次打开时单独加载。",

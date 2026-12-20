@@ -7,7 +7,11 @@ internal sealed unsafe partial class PvpCombatModule
     private sealed record MatchLine(string Name, int Attempts, int Confirmed, int Local, int Server,
         int Unknown, int Hits, long Damage);
     private sealed record MatchView(bool Finished, MatchLine[] Rows, string Gauge, string Elixir,
-        string Rotation, bool Observing);
+        string Rotation, bool Observing)
+    {
+        internal string Guard { get; init; } = "";
+        internal bool Duel { get; init; }
+    }
     private MatchView? previousView, currentView;
 
     // Snapshots share the report's refresh cadence. Do not parse translated
@@ -17,7 +21,7 @@ internal sealed unsafe partial class PvpCombatModule
         var view = currentView ?? previousView;
         if (view == null) { ImGui.TextWrapped(MatchReport); return; }
         var rows = view.Rows;
-        ToolboxUi.Section(view.Finished ? "上一场 · 自动操作" : "本场 · 自动操作");
+        ToolboxUi.Section((view.Finished ? "上一场" : "本场") + (view.Duel ? "单挑" : "") + " · 自动操作");
         ImGui.TextWrapped($"尝试 {rows.Sum(x => x.Attempts)}　确认 {rows.Sum(x => x.Confirmed)}　拒绝 {rows.Sum(x => x.Local+x.Server)}　未确认 {rows.Sum(x => x.Unknown)}");
         ImGui.TextColored(ToolboxUi.Accent, $"命中 {rows.Sum(x => x.Hits)} 人次　伤害 {rows.Sum(x => x.Damage):N0}");
         ImGui.TextWrapped(view.Gauge);
@@ -58,6 +62,7 @@ internal sealed unsafe partial class PvpCombatModule
             finally { ImGui.TreePop(); }
         }
         if (!view.Observing) ImGui.TextWrapped("未接入游戏拒绝事件，缺少回执的请求列为未确认。");
+        if (view.Guard.Length > 0 && ImGui.CollapsingHeader("高威力技能与防御")) ImGui.TextWrapped(view.Guard);
         if (ImGui.CollapsingHeader("循环等待与技能推荐")) ImGui.TextWrapped(view.Rotation);
         if (ImGui.CollapsingHeader("军用圣灵药判断")) ImGui.TextWrapped(view.Elixir);
 

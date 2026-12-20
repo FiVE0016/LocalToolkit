@@ -91,7 +91,7 @@ internal static partial class MaintenancePanel
                 ImGui.TextUnformatted("统计说明 · /ltpvp stats");
                 ToolboxHelp.Inline(ToolboxHelp.PvpStats);
                 combat.DrawMatchReport();
-                ImGui.TextWrapped("只统计工具箱自动提交的技能。同一次停顿可能被检查多次。");
+                ImGui.TextWrapped("主表只统计工具箱自动提交的技能。防御重叠另列手动及其他来源。同一次停顿可能被检查多次。");
                 ToolboxUi.Section("本次加载 · /ltpvp status");
                 DrawPvpText(combat.Status);
                 break;
@@ -318,15 +318,15 @@ internal static partial class MaintenancePanel
 
     private static void DrawPvpTargets(ToolboxPreferences preferences)
     {
-        ToolboxUi.Section("攻击目标");
+        ToolboxUi.Section("攻击与支援目标");
         DrawCombatOption(preferences, null, ToolboxHelp.PvpTargeting,
             "按键时选有效血量最低的敌人", static c => c.PvpTargeting,
             static (c, value) => c.PvpTargeting = value, ref pvpTargetingError);
         DrawCombatOption(preferences, null, ToolboxHelp.PvpPreferSelected,
-            "优先攻击已选中的有效敌人", static c => c.PvpPreferSelected,
+            "手动目标优先（敌人和队友）", static c => c.PvpPreferSelected,
             static (c, value) => c.PvpPreferSelected = value, ref pvpPreferSelectedError);
         DrawPvpFocus(preferences);
-        ImGui.TextWrapped("循环自带选敌，只攻击射程内可见的敌人，保留目标栏。若同时开启，优先攻击已选中的有效敌人，再跟随集火。");
+        ImGui.TextWrapped("选中敌人时优先攻击它，优先级高于集火。选中队友时优先给他增益、护盾和治疗，攻击照常选敌。技能无法对当前目标使用时按原规则选择，不切换目标栏。");
         ToolboxUi.Section("自动循环范围");
         DrawPvpSheathed(preferences);
         DrawCombatOption(preferences, null, ToolboxHelp.PvpPractice,

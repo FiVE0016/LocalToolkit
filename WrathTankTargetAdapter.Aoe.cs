@@ -50,7 +50,7 @@ internal sealed partial class WrathTankTargetAdapter
             var now = Environment.TickCount64;
             var previous = adapter.areaSample;
             if (adapter.objects.LocalPlayer is not { IsDead: false } player ||
-                Enemy(target) is not { } enemy || !adapter.IsPvE())
+                Enemy(target) is not { } enemy || !adapter.IsPvE() || adapter.SkipFloor(enemy))
             {
                 adapter.areaSample = default;
                 return;
@@ -83,7 +83,9 @@ internal sealed partial class WrathTankTargetAdapter
         get
         {
             // Respect the existing two-enemy timer and tank enmity checks, not just the setting.
-            if (HasTwoEnemySelection(null)) areaSample = default;
+            if (HasTwoEnemySelection(null) || (areaSample.Target != 0 && framework.IsInFrameworkUpdateThread &&
+                SkipFloor(objects.SearchById(areaSample.Target))))
+                areaSample = default;
             return areaSample;
         }
     }
@@ -95,7 +97,7 @@ internal sealed partial class WrathTankTargetAdapter
         if (wrath == null) return;
         // This is the normal BaseSelection query, outside any temporary LOS fallback.
         foreach (var item in wrath.Candidates())
-            if (Enemy(item) is { } enemy)
+            if (Enemy(item) is { } enemy && !SkipFloor(enemy))
                 candidates.Add(enemy.GameObjectId);
     }
 }

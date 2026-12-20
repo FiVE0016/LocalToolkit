@@ -28,11 +28,18 @@ internal static class PvpHealerSupport
         _ => [],
     };
 
+    // Keep the original urgency for AST's limit timing. Selection breaks the
+    // tie between recipients before comparing ordinary healing scores.
+    internal static bool BetterRecipient(ulong preferred, ulong candidate, int rank, ulong best, int bestRank) =>
+        best == 0 || (preferred != 0 && (candidate == preferred) != (best == preferred)
+            ? candidate == preferred : rank < bestRank);
+
     internal static bool Allow(uint id, int hp, int allyHp, bool isSelf, int hurtAllies, int enemies,
-        float distance, ReadOnlySpan<uint> self, ReadOnlySpan<uint> ally)
+        float distance, ReadOnlySpan<uint> self, ReadOnlySpan<uint> ally, PvpAstrologianPolicy.Group group = default,
+        bool preferred = false, int offset = 0)
     {
         if (hp is < 1 or > 100 || allyHp is < 1 or > 100 || hurtAllies < 0 || enemies < 0 ||
-            !float.IsFinite(distance) || distance is < 0 or > 30 || Disabled(self)) return false;
+            !float.IsFinite(distance) || distance < 0 || distance > PvpRadarRange.Search(30, offset) || Disabled(self)) return false;
 
         var target = isSelf ? self : ally;
         var health = isSelf ? hp : allyHp;
@@ -46,12 +53,12 @@ internal static class PvpHealerSupport
         return id switch
         {
             // Guardian's sheet range is 20y but the CN effect requires a 10y tether.
-            29066 => !isSelf && distance <= 10 && !bound && !self.Contains(1300u) &&
+            29066 => !isSelf && distance <= Math.Min(10, PvpRadarRange.Search(20, offset)) && !bound && !self.Contains(1300u) &&
                 !protectedTarget && health <= 45 && (hp >= 65 || self.Contains(1302u)) &&
                 (threat || health <= 25),
-            29484 => !isSelf && distance <= 20 && !bound && !target.Contains(3173u) &&
+            29484 => !isSelf && distance <= PvpRadarRange.Search(20, offset) && !bound && !target.Contains(3173u) &&
                 (hp >= 60 && health <= 50 && !protectedTarget || Retreat(hp, health, distance, enemies)),
-            29660 or 29261 or 39184 => !isSelf && !bound && distance <= (id == 39184 ? 20 : 25) &&
+            29660 or 29261 or 39184 => !isSelf && !bound && distance <= PvpRadarRange.Search(id == 39184 ? 20 : 25, offset) &&
                 Retreat(hp, health, distance, enemies),
 
             // Ward or cleanse one of the six effects listed by CN Purify.
@@ -67,7 +74,7 @@ internal static class PvpHealerSupport
 
             // Spread an existing Galvanize, not a bare healing target. Seraph's
             // own actions are pet effects and must never be requested by the player.
-            29234 => target.Contains(3087u) && groupDanger && (isSelf || !self.Contains(3087u)),
+            29234 => target.Contains(3087u) && groupDanger && (isSelf || preferred || !self.Contains(3087u)),
             29232 => !target.Contains(3087u) && (health <= 75 || needsShield),
             29236 => isSelf && threat && !self.Contains(3093u),
             41501 => isSelf && self.Contains(4327u) && !self.Contains(3098u) &&
@@ -76,8 +83,8 @@ internal static class PvpHealerSupport
             // AST Double Cast becomes 29247 only after Aspected Benefic.
             29247 => health <= 65 && !target.Contains(3100u),
             29243 => health <= 75 && (!target.Contains(3099u) || health <= 35),
-            29254 => isSelf && self.Contains(3104u) && (hp <= 55 || hurtAllies >= 2),
-            41504 => isSelf && self.Contains(4328u) && (threat || hurtAllies > 0 || hp <= 85),
+            29254 => isSelf && self.Contains(3104u) && group.Release,
+            41504 => isSelf && self.Contains(4328u) && (enemies >= 2 || hurtAllies > 0 || hp <= 85),
 
             29670 => needsShield && !target.Contains(3224u),
             29093 => needsShield && !target.Contains(1308u),

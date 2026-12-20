@@ -136,7 +136,9 @@ internal sealed partial class WrathTankTargetAdapter
                 return null;
 
             var locked = adapter.manualLock?.Invoke() ?? 0;
-            return locked == 0 ? null : Enemy(adapter.objects.SearchById(locked));
+            if (locked == 0 || Enemy(adapter.objects.SearchById(locked)) is not { } enemy || adapter.SkipFloor(enemy))
+                return null;
+            return enemy;
         }
         catch (Exception error) { adapter.Warn(error); return null; }
     }

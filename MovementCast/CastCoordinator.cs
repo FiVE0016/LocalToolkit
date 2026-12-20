@@ -33,7 +33,7 @@ internal sealed unsafe class CastCoordinator : IDisposable
     private ulong playerId;
     private int blocked;
     private string last = "无";
-    private long nextLog, nextError;
+    private long nextLog, nextError, manualGuardBlocks;
 
     internal CastCoordinator(IDalamudPluginInterface pi, IGameInteropProvider interop, IFramework framework,
         IClientState client, ICondition condition, IObjectTable objects, ICommandManager commands,
@@ -178,9 +178,17 @@ internal sealed unsafe class CastCoordinator : IDisposable
             if (area != null) *area = false;
             return false;
         }
+        if (pvp != null && type == ActionType.Action && !pvp.AllowManualAttack(self, id, target, mode, out _))
+        {
+            if (area != null) *area = false;
+            return false;
+        }
         var before = deferred ? self->LastUsedActionSequence : (ushort)0;
+        var previousBlocks = manualGuardBlocks;
         var accepted = use.Original(self, type, id, target, extra, mode, combo, area);
-        if (deferred) pvp?.ObserveDeferredInput(accepted, id, self->LastUsedActionSequence != before && !self->ActionQueued);
+        // A deliberate veto at execution is not a failed input from the game.
+        if (deferred && (accepted || manualGuardBlocks == previousBlocks))
+            pvp?.ObserveDeferredInput(accepted, id, self->LastUsedActionSequence != before && !self->ActionQueued);
         if (accepted && observeEmpty) pvp?.ObserveEmptyCast(id, false);
         return accepted;
     }
@@ -191,11 +199,21 @@ internal sealed unsafe class CastCoordinator : IDisposable
         if (targetGuard.ShouldPauseAutomaticAction() || !targetGuard.TryRoute(self, type, id, ref target, pos) ||
             cliffGuard?.BlockDash(self, type, id, target, pos, executing: true) == true ||
             ShouldBlock(self, type, id, false)) return false;
+        // This is also the final execution path for queued and instant actions.
+        // Record only an actual sequence advance here, never the initial press.
+        ulong victim = 0;
+        if (pvp != null && type == ActionType.Action && !pvp.AllowManualAttack(self, id, target, null, out victim))
+        {
+            ++manualGuardBlocks;
+            return false;
+        }
         var watch = enabled() && sampling && type == ActionType.Action && framework.IsInFrameworkUpdateThread && self != null;
-        var sequence = watch ? self->LastUsedActionSequence : (ushort)0;
+        var sequence = watch || victim != 0 ? self->LastUsedActionSequence : (ushort)0;
         var result = location.Original(self, type, id, target, pos, extra, flags);
         try
         {
+            if (victim != 0 && PvpManualGuardPolicy.Sent(result, sequence, self->LastUsedActionSequence))
+                pvp!.ObserveManualAttack(id, victim, self->LastUsedActionSequence);
             if (watch && result && self->LastUsedActionSequence != sequence && self->CastActionId == id &&
                 self->CastTimeTotal - self->CastTimeElapsed >= 0.8f && targetGuard.IdentifySource() is { } source)
                 retries.Start(source, id, self->LastUsedActionSequence, Environment.TickCount64, (int)(self->CastTimeTotal * 1000));

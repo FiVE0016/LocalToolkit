@@ -18,11 +18,23 @@ internal static class PvpTargetPolicy
 
     internal const string ToggleMacro = "/ltpvp toggle";
 
+    internal static bool Preferred(bool enabled, ulong visible, ulong candidate) =>
+        enabled && visible is not (0 or 0xE0000000) && visible == candidate;
+
+    internal static bool CoversSelected(uint id, bool ground, int range, int radius, float distance,
+        float ownRadius, float otherRadius, float lateral)
+    {
+        if (!float.IsFinite(distance) || distance < 0) return false;
+        if (id == 29097 && (!float.IsFinite(lateral) || MathF.Abs(lateral) > 1 + otherRadius)) return false;
+        if (ground && range > 0) return distance <= range + ownRadius + otherRadius;
+        return radius > 0 ? distance <= radius + otherRadius :
+            distance <= (id == 29662 ? 25 : 0) + ownRadius + otherRadius;
+    }
+
     internal static bool DeferManualPause(uint button, bool targeting, ulong visible, ulong target) =>
         targeting && button == SingleTarget && visible == 0 && target is 0 or 0xE0000000;
 
-    // Consult the saved preference only when starting a new session. A command or
-    // panel change takes precedence for the rest of this login, across all zones.
+    // Login defaults are independent of subsequent PvP scene transitions.
     internal static bool SessionEnabled(bool wasLoggedIn, bool loggedIn, bool startEnabled, bool current) =>
         loggedIn && (wasLoggedIn ? current : startEnabled);
 
@@ -33,12 +45,18 @@ internal static class PvpTargetPolicy
     };
 
     internal static bool MayRotate(bool enabled, bool pvp, uint territory, bool practice, bool drawn,
-        bool casting, bool queued, bool locked, bool guarding, bool manual, bool whileSheathed = false) =>
-        enabled && pvp && territory != 0 && (territory != Den || practice) && (drawn || whileSheathed) &&
+        bool casting, bool queued, bool locked, bool guarding, bool manual, bool whileSheathed = false,
+        PvpDuel duel = default) =>
+        enabled && pvp && territory != 0 && (territory != Den || (duel.BlocksPractice ? duel.CanFight : practice)) &&
+        (drawn || whileSheathed) &&
         !casting && !queued && !locked && !guarding && !manual;
 
-    internal static bool Eligible(uint territory, bool player, uint npcName) =>
-        territory != 0 && (territory == Den ? !player && npcName == Dummy : player);
+    internal static bool Eligible(uint territory, bool player, uint npcName, uint entity = 0, PvpDuel duel = default)
+    {
+        if (territory != Den) return territory != 0 && player;
+        if (duel.BlocksPractice) return player && duel.Allows(entity);
+        return !player && npcName == Dummy;
+    }
 
     internal static bool IsMonkStep(uint action) => action is
         29475 or 29476 or 29477 or 41444 or 41445 or 41446 or 29478;
@@ -75,8 +93,14 @@ internal static class PvpTargetPolicy
     }
 
     internal readonly record struct Rank(double Hp, bool Current, float Distance, ulong Id, int Focus = 0,
-        bool Leaving = false, int Coverage = 0, bool Lethal = false, int Window = 0, int LimitPriority = 0)
+        bool Leaving = false, int Coverage = 0, bool Lethal = false, int Window = 0, int LimitPriority = 0,
+        int GuardWindow = 0)
     {
+        // A valid selected turn takes precedence over a ready shot at someone else.
+        // Only candidates that passed the facing and visibility checks reach here.
+        internal bool PreferTurnOver(Rank ready, bool preferCurrent) =>
+            Id != 0 && (ready.Id == 0 || preferCurrent && Current && !ready.Current);
+
         internal bool BetterTurnThan(Rank previous, bool preferCurrent, uint code, bool directional,
             float reach, float dot) => PvpAbilityPolicy.MayFace(code, directional, Distance, reach, dot) &&
             BetterThan(previous, preferCurrent);
@@ -91,6 +115,8 @@ internal static class PvpTargetPolicy
             if (Focus != other.Focus) return Focus > other.Focus;
             if (Leaving != other.Leaving) return !Leaving;
             if (Coverage != other.Coverage) return Coverage > other.Coverage;
+            if (GuardWindow != other.GuardWindow && Math.Floor(Hp / 10000) == Math.Floor(other.Hp / 10000))
+                return GuardWindow > other.GuardWindow;
             // A short opening is only a tiebreaker among similarly injured targets.
             if (Window != other.Window && Math.Floor(Hp / 10000) == Math.Floor(other.Hp / 10000))
                 return Window > other.Window;

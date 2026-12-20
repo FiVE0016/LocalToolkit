@@ -37,8 +37,11 @@ internal sealed unsafe partial class PvpCombatModule
     private double MachinistHp(IPlayerCharacter player, IBattleChara enemy, uint action)
     {
         Span<uint> self = stackalloc uint[64], other = stackalloc uint[64];
-        var effects = other[..CopyStatuses(enemy, other)];
+        var effects = other[..CopyEnemyStatuses(enemy, other)];
         var own = self[..CopyStatuses(player, self)];
+        if (Preferences.Current.PvpBurstAfterGuard && InPvpFight && PvpGuardImpact.Reserve(action) &&
+            !guardWatch.CanSpend(enemy.EntityId, Environment.TickCount64, GuardImpact(action), action, effects, own))
+            return double.PositiveInfinity;
         if (PvpGuardPolicy.Skip(Preferences.Current.PvpAvoidGuarded, action, enemy.CurrentHp, enemy.MaxHp,
                 enemy.ShieldPercentage, effects, own, client.TerritoryType))
             return double.PositiveInfinity;
@@ -79,7 +82,7 @@ internal sealed unsafe partial class PvpCombatModule
     // probe, never after an unresolved, paused or occupied Wrath button.
     private bool TryUnplannedTurret(ActionManager* manager, IPlayerCharacter player, ulong visible, long now)
     {
-        if (!client.IsPvPExcludingDen || client.TerritoryType == PvpTargetPolicy.Den ||
+        if (!InPvpFight ||
             !Mch.TurretWindow(GcdRemaining(manager)) || !TurretReady(manager, player, now)) return false;
         nextTurretSearch = now + 300;
         var enemy = TurretCandidate(player, visible, now);
@@ -90,7 +93,8 @@ internal sealed unsafe partial class PvpCombatModule
 
     private bool TryPlaceTurret(ActionManager* manager, IPlayerCharacter player, IBattleChara enemy, ulong visible, long now)
     {
-        if (!TryTurretPoint(player, enemy, now, out var point) || !GuardAllowsAction(Mch.Turret, enemy.GameObjectId))
+        var selected = PvpTargetPolicy.Preferred(Preferences.Current.PvpPreferSelected, visible, enemy.GameObjectId);
+        if (!TryTurretPoint(player, enemy, now, selected, out var point) || !GuardAllowsAction(Mch.Turret, enemy.GameObjectId))
             return false;
         if (!RotationEnabled || manager->ActionQueued || manager->AreaTargetingActionId != 0 ||
             visibleTarget() != visible || hasSoftTarget() || now < holdUntil) return true;
@@ -102,7 +106,7 @@ internal sealed unsafe partial class PvpCombatModule
             var extra = ActionManager.GetExtraParamForSummonAction(Mch.Turret);
             var before = manager->LastUsedActionSequence;
             if (!RecordAttempt(manager, Mch.Turret, now, before,
-                manager->UseActionLocation(ActionType.Action, Mch.Turret, 0xE0000000UL, &point, extra, 0)))
+                manager->UseActionLocation(ActionType.Action, Mch.Turret, 0xE0000000UL, &point, extra, 0), enemy.GameObjectId))
             {
                 state = "炮塔落点未被接受，继续普通循环。";
                 return true;
@@ -157,8 +161,8 @@ internal sealed unsafe partial class PvpCombatModule
         foreach (var status in player.StatusList)
             if (status.StatusId == 2018 && Mch.ShouldDetonate(status.RemainingTime))
             {
-                var avoidGuarded = Preferences.Current.PvpAvoidGuarded;
-                var victim = avoidGuarded ? WildfireVictim(player.EntityId) : 0;
+                var avoidGuarded = Preferences.Current.PvpAvoidGuarded || Preferences.Current.PvpBurstAfterGuard;
+                var victim = avoidGuarded ? MarkedVictim(player.EntityId, 1323) : 0;
                 if (avoidGuarded && victim == 0) return false;
                 return TrySupplement(manager, player, Mch.Detonate, now, contact: victim);
             }

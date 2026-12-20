@@ -131,14 +131,14 @@ for (int round = 0; round < 2; round++)
             update.Invoke(mgr, [fx]);
             var duration = Stopwatch.GetElapsedTime(start);
             if (duration > peak) peak = duration;
-            var wr = Field(entries["WrathCombo"], "Translation");
-            if (wr?.GetType().GetProperty("Pending")?.GetValue(wr) is not true)
+            if (!entries.Values.Select(e => Field(e, "Translation")).Any(o =>
+                    o?.GetType().GetProperty("Pending")?.GetValue(o) is true))
             {
                 if (i > 0) Console.WriteLine($"UI attached in {i+1} ticks, longest update {peak.TotalMilliseconds:F1} ms");
                 return;
             }
         }
-        throw new InvalidOperationException("WrathCombo screen check did not finish");
+        throw new InvalidOperationException("UI screen checks did not finish");
     }
     foreach (var e in entries.Values.Where(o => Field(o, "Category")!.ToString() is "Native" or "Reserved"))
         Ensure(Field(e, "Attach") == null, "Unexpected adapter: " + Field(e, "Id"));
@@ -159,6 +159,25 @@ for (int round = 0; round < 2; round++)
         var context = AssemblyLoadContext.GetLoadContext(plugin)!;
         owned.Add(plugin, Mock("IExposedPlugin", (m, _) => m.Name switch { "get_IsLoaded" => true, "get_InternalName" => id, _ => null }));
         using var json = kit.GetManifestResourceStream("PluginLocalization." + id + ".json")!;
+        if (id == "LazyLoot")
+        {
+            var dict = JsonSerializer.Deserialize<Dictionary<string, string>>(json)!;
+            total += dict.Count;
+            Ensure(dict.All(p => Fields(p.Key) == Fields(p.Value) &&
+                p.Key.Split("##").Skip(1).SequenceEqual(p.Value.Split("##").Skip(1))), "LazyLoot placeholders and widget IDs");
+            var ui = new LazyLootUiTests(plugin, kit, dict);
+            checks.Add((id, on => ui.Check(on, Field(entries[id], "Translation"))));
+            continue;
+        }
+        if (id == "AutoRetainer")
+        {
+            var dict = JsonSerializer.Deserialize<Dictionary<string, string>>(json)!;
+            total += dict.Count;
+            Ensure(dict.All(p => Fields(p.Key) == Fields(p.Value) && !string.IsNullOrWhiteSpace(p.Value)), "AR placeholders");
+            var ui = new AutoRetainerUiTests(plugin, kit, dict);
+            checks.Add((id, on => ui.Check(on, Field(entries[id], "Translation"))));
+            continue;
+        }
         if (id == "Questionable")
         {
             var dict = JsonSerializer.Deserialize<Dictionary<string, string>>(json)!;
@@ -231,7 +250,7 @@ for (int round = 0; round < 2; round++)
     Ensure(!Advance(daily, 0) && !Advance(daily, 12_000), "Daily must finish loading before patching");
     Tick();
     Ensure(Field(entries["WrathCombo"], "Translation") == null, "Wrath attached too early");
-    foreach (var row in checks) row.Check(row.Id != "WrathCombo");
+    foreach (var row in checks) row.Check(Field(entries[row.Id], "Category")!.ToString() != "Interface");
     loaded = true;
     Ensure(Advance(daily, 12_400), "Daily completed but the adapters did not resume");
     sw.Restart(); Tick(); Console.WriteLine("First scan " + sw.ElapsedMilliseconds + " ms");

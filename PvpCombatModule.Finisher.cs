@@ -20,7 +20,7 @@ internal sealed unsafe partial class PvpCombatModule
     private void SampleFinisher(IPlayerCharacter player, long now)
     {
         var zone = client.TerritoryType;
-        if (zone is 0 or PvpTargetPolicy.Den ||
+        if (!InPvpFight ||
             !PvpMachinistPolicy.FullMode(RotationEnabled, player.ClassJob.RowId, Preferences.Current.PvpMachinistAllAttacks))
         {
             ResetFinisher();
@@ -34,6 +34,7 @@ internal sealed unsafe partial class PvpCombatModule
         {
             if (obj is not IPlayerCharacter { IsDead: false, IsTargetable: true, Address: not 0 } candidate ||
                 candidate.GameObjectId is 0 or 0xE0000000 || candidate.GameObjectId == finisherOwner ||
+                !IsDuelOpponent(candidate.EntityId) ||
                 Vector3.DistanceSquared(origin, candidate.Position) > 60 * 60) continue;
             if (!finisherHistory.TryGetValue(candidate.GameObjectId, out var policy))
                 finisherHistory.Add(candidate.GameObjectId, policy = new());

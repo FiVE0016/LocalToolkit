@@ -6,6 +6,13 @@ internal static unsafe partial class Program
 {
     static void TestLauncher()
     {
+        var host = Assembly.Load("Dalamud");
+        var cache = host.GetType("Dalamud.Interface.Internal.Windows.PluginImageCache", true)!;
+        var local = host.GetType("Dalamud.Plugin.Internal.Types.LocalPlugin", true)!;
+        var request = kit.GetType("LocalToolkit.PluginIconCache", true)!
+            .GetMethod("FindIconRequest", BindingFlags.NonPublic | BindingFlags.Static)!.Invoke(null, [cache, local]) as MethodInfo;
+        Check(request?.ReturnType == typeof(bool) && request.GetParameters().Length is 4 or 5,
+            "launcher supports the live installer's icon queue");
         var tile = T("LauncherGrid").GetMethod("DrawTile", BindingFlags.NonPublic | BindingFlags.Static)!;
         var previous = ImGui.GetCurrentContext();
         var context = ImGui.CreateContext();

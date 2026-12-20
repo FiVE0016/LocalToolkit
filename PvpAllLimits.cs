@@ -51,7 +51,7 @@ internal static class PvpAllLimits
     }
 
     internal static bool Allow(uint id, int hp, int targetHp, int enemies, int hurtAllies,
-        float distance, ReadOnlySpan<uint> self, ReadOnlySpan<uint> target, bool lethalGuard = false)
+        float distance, ReadOnlySpan<uint> self, ReadOnlySpan<uint> target, bool lethalGuard = false, int offset = 0)
     {
         if (hp is <= 0 or > 100 || enemies < 0 || hurtAllies < 0 || float.IsNaN(distance) || distance < 0 ||
             self.Contains(3054u) || self.Contains(3673u) || self.Contains(1343u) || self.Contains(1347u) ||
@@ -70,8 +70,8 @@ internal static class PvpAllLimits
             // Eventide drops the user to 1 HP. Stay in reach of its healing follow-up.
             case 29097: return !self.Contains(3039u) && !self.Contains(4290u) && distance <= 10 &&
                                (hp <= 50 || enemies >= 2 || distance <= 5);
-            case 29255: return !self.Contains(4332u) && distance <= 15 &&
-                               (enemies >= 2 || hurtAllies > 0 || distance <= 5);
+            case 29255: return !self.Contains(4332u) && !self.Contains(3105u) && distance <= 15 &&
+                               (enemies >= 2 || hurtAllies > 0);
             case 29130: return !self.Contains(3052u) && distance <= 6;
             case 29469: return self.Contains(3052u) && distance <= 6;
             case 29432: return distance <= 15 && (enemies >= 2 || distance <= 5 || hp <= 50);
@@ -88,33 +88,36 @@ internal static class PvpAllLimits
             PvpMitigation.IsInvulnerable(target) || target.Contains(3119u) && !self.Contains(3120u)) return false;
         var guard = target.Contains(3054u) || target.Contains(3673u);
         var mobile = !self.Contains(1345u);
+        // Only the directed skill's maximum is adjustable. Tactical proximity
+        // tests and the physical footprint of self effects stay unchanged.
+        bool InReach(int range) => distance <= PvpRadarRange.Search(range, offset);
         return id switch
         {
-            29485 => mobile && distance <= 20 && (guard || targetHp <= 40),
-            41467 => self.Contains(4312u) && distance <= 25,
-            29230 => distance <= 40 && (!guard || lethalGuard) && (targetHp <= 50 || enemies >= 2 || hurtAllies > 0 || distance <= 15),
-            41480 => distance <= 25 && self.Contains(4317u) && Fire(self),
-            41481 => distance <= 25 && self.Contains(4317u) && Ice(self),
-            29651 => distance <= 25 && self.Contains(3222u) && !Ice(self),
-            29655 => distance <= 25 && self.Contains(3222u) && Ice(self),
-            41500 => distance <= 25 && self.Contains(4327u),
+            29485 => mobile && InReach(20) && (guard || targetHp <= 40),
+            41467 => self.Contains(4312u) && InReach(25),
+            29230 => InReach(40) && (!guard || lethalGuard) && (targetHp <= 50 || enemies >= 2 || hurtAllies > 0 || distance <= 15),
+            41480 => InReach(25) && self.Contains(4317u) && Fire(self),
+            41481 => InReach(25) && self.Contains(4317u) && Ice(self),
+            29651 => InReach(25) && self.Contains(3222u) && !Ice(self),
+            29655 => InReach(25) && self.Contains(3222u) && Ice(self),
+            41500 => InReach(25) && self.Contains(4327u),
             // Strictly below half HP, including through Guard.
-            29515 or 29516 => mobile && distance <= 20 && targetHp < 50 && self.Contains(3192u) == (id == 29516),
-            41437 => self.Contains(4290u) && distance <= 10,
-            41436 => self.Contains(3033u) && self.Contains(4289u) && distance <= 5,
-            41435 => self.Contains(3033u) && self.Contains(4288u) && !self.Contains(4289u) && distance <= 5,
-            41434 => self.Contains(3033u) && !self.Contains(4288u) && !self.Contains(4289u) && distance <= 5,
-            41508 => self.Contains(4332u) && distance <= 25,
-            29537 => mobile && distance <= 20 && (target.Contains(3202u) || targetHp <= 25),
-            41498 => distance <= 30 && (!guard || lethalGuard) && (targetHp <= 40 || enemies >= 2 || hurtAllies > 0),
-            41458 => self.Contains(4309u) && distance <= 25,
-            29554 => self.Contains(2863u) && distance <= 25,
-            29548 => self.Contains(2863u) && distance <= 8,
-            29544 or 29543 => self.Contains(2863u) && self.Contains(2858u) == (id == 29544) && distance <= 5,
-            39190 => mobile && distance <= 20 && (!guard || lethalGuard) && !self.Contains(4094u),
-            >= 39179 and <= 39182 => distance <= 5 && self.Contains(4090u + (id - 39179u)),
-            >= 39169 and <= 39173 => distance <= 5 && self.Contains(4094u),
-            39216 => self.Contains(4118u) && distance <= 25,
+            29515 or 29516 => mobile && InReach(20) && targetHp < 50 && self.Contains(3192u) == (id == 29516),
+            41437 => self.Contains(4290u) && InReach(10),
+            41436 => self.Contains(3033u) && self.Contains(4289u) && InReach(5),
+            41435 => self.Contains(3033u) && self.Contains(4288u) && !self.Contains(4289u) && InReach(5),
+            41434 => self.Contains(3033u) && !self.Contains(4288u) && !self.Contains(4289u) && InReach(5),
+            41508 => self.Contains(4332u) && InReach(25),
+            29537 => mobile && InReach(20) && (target.Contains(3202u) || targetHp <= 25),
+            41498 => InReach(30) && (!guard || lethalGuard) && (targetHp <= 40 || enemies >= 2 || hurtAllies > 0),
+            41458 => self.Contains(4309u) && InReach(25),
+            29554 => self.Contains(2863u) && InReach(25),
+            29548 => self.Contains(2863u) && InReach(8),
+            29544 or 29543 => self.Contains(2863u) && self.Contains(2858u) == (id == 29544) && InReach(5),
+            39190 => mobile && InReach(20) && (!guard || lethalGuard) && !self.Contains(4094u),
+            >= 39179 and <= 39182 => InReach(5) && self.Contains(4090u + (id - 39179u)),
+            >= 39169 and <= 39173 => InReach(5) && self.Contains(4094u),
+            39216 => self.Contains(4118u) && InReach(25),
             _ => false,
         };
     }

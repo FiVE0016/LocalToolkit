@@ -61,8 +61,18 @@ internal sealed class BossRotationTargetAdapter : IDisposable
     internal bool Ready => bound != null;
     internal MeleePositionalModule? Positionals { get; set; }
     internal AoePositionModule? AreaPosition { get; set; }
+    internal LethalTankGuard? Emergency { get; set; }
     internal PartySupport? PartySupport { get; set; }
+    internal Func<ulong, bool>? ExcludeEnemy { get; set; }
     internal bool TankInvulnerabilityReady => reserveTankInvulnerability != null && bound?.Invulnerability != null;
+
+    private bool Excluded(ulong id) => id is not (0 or GameDefaultTarget) && ExcludeEnemy?.Invoke(id) == true;
+
+    private ulong CurrentLock(bool manualPriority)
+    {
+        var id = manualPriority ? lockedId() : 0;
+        return Excluded(id) ? 0 : id;
+    }
 
     internal string? Refresh()
     {
@@ -244,6 +254,7 @@ internal sealed class BossRotationTargetAdapter : IDisposable
             original(instance, delay, moving, dutyRecorder);
             return;
         }
+        owner.Emergency?.ReadBoss(instance, binding);
         RotationScope? state = null;
         try
         {
@@ -274,7 +285,7 @@ internal sealed class BossRotationTargetAdapter : IDisposable
                 return true;
 
             var hints = binding.Hints.GetValue(__instance)!;
-            var locked = manualPriority ? owner.lockedId() : 0;
+            var locked = owner.CurrentLock(manualPriority);
             if (combatAssistance && owner.ShouldPause(locked, binding, hints))
                 return false;
 
@@ -282,19 +293,21 @@ internal sealed class BossRotationTargetAdapter : IDisposable
             var queue = binding.HintQueue.GetValue(hints)!;
             var previous = binding.ForcedTarget.GetValue(hints);
             var partyTarget = locked != 0 && owner.PartySupport?.Active(locked) == true ? locked : 0;
-            object? substitute = null;
+            var excludedHint = previous != null && owner.Excluded((ulong)binding.InstanceId.GetValue(previous)!);
+            object? substitute = excludedHint ? null : previous;
             if (locked != 0 && partyTarget == 0)
             {
                 var target = binding.Find.Invoke(actors, [locked]);
                 if (binding.IsValidEnemy(target))
                     substitute = target;
             }
-            else if (manualPriority)
-                substitute = AutomaticTarget(binding, __instance, previous, partyTarget != 0);
+            else if (manualPriority || excludedHint || (previous == null && binding.Player.GetValue(__instance) is { } player &&
+                owner.Excluded((ulong)binding.TargetId.GetValue(player)!)))
+                substitute = AutomaticTarget(binding, __instance, substitute, partyTarget != 0) ?? substitute;
 
             __state = new RotationScope(owner, binding, rotation, actors, hints, queue, previous, substitute, partyTarget);
             rotation = __state;
-            if (substitute != null && !ReferenceEquals(previous, substitute))
+            if (!ReferenceEquals(previous, substitute))
                 binding.ForcedTarget.SetValue(hints, substitute);
         }
         catch (Exception error) { owner.Report(error); }
@@ -307,11 +320,20 @@ internal sealed class BossRotationTargetAdapter : IDisposable
     {
         if (previous != null && (!supporting || binding.IsValidEnemy(previous)))
             return null;
+        var owner = Volatile.Read(ref activeAdapter);
         if (binding.Player.GetValue(manager) is not { } player || binding.InCombat.GetValue(player) is not true ||
-            (!supporting && binding.TargetId.GetValue(player) is not (0UL or GameDefaultTarget)))
+            (!supporting && binding.TargetId.GetValue(player) is ulong id && id is not (0 or GameDefaultTarget) &&
+                owner?.Excluded(id) != true))
             return null;
         var candidate = binding.Resolve.Invoke(manager, [binding.HighestPriority, binding.Nearest]);
-        return binding.IsValidEnemy(candidate) ? candidate : null;
+        if (candidate == null || owner?.Excluded((ulong)binding.InstanceId.GetValue(candidate)!) != true)
+            return binding.IsValidEnemy(candidate) ? candidate : null;
+
+        // BossMod normalizes this list in descending priority. Never edit its shared hints.
+        foreach (var other in binding.PotentialEnemies(binding.Hints.GetValue(manager)!, alternativesOnly: true))
+            if (!owner.Excluded(other.Id))
+                return other.Actor;
+        return null;
     }
 
     private static void EndRotation(RotationScope? __state)
@@ -321,7 +343,7 @@ internal sealed class BossRotationTargetAdapter : IDisposable
         rotation = __state.Previous;
         try
         {
-            if (__state.Substitute != null &&
+            if (!ReferenceEquals(__state.OriginalTarget, __state.Substitute) &&
                 ReferenceEquals(__state.Binding.ForcedTarget.GetValue(__state.Hints), __state.Substitute))
                 __state.Binding.ForcedTarget.SetValue(__state.Hints, __state.OriginalTarget);
         }
@@ -344,7 +366,7 @@ internal sealed class BossRotationTargetAdapter : IDisposable
                 return true;
 
             var owner = scope.Owner;
-            var locked = owner.active() ? owner.lockedId() : 0;
+            var locked = owner.CurrentLock(owner.active());
             var supporting = locked != 0 && locked == scope.PartyTarget;
             var fixedTarget = locked != 0 && !supporting;
             var requested = __args[1] is { } target ? (ulong)binding.InstanceId.GetValue(target)! : GameDefaultTarget;
@@ -423,7 +445,7 @@ internal sealed class BossRotationTargetAdapter : IDisposable
 
         try
         {
-            var locked = owner.active() ? owner.lockedId() : 0;
+            var locked = owner.CurrentLock(owner.active());
             var combatAssistance = owner.combatAssistanceEnabled?.Invoke() == true;
             var reserve = binding.Invulnerability != null && owner.reserveTankInvulnerability?.Invoke() == true;
             if (owner.delayAction == null && locked == 0 && !combatAssistance && !reserve)
@@ -626,7 +648,10 @@ internal sealed class BossRotationTargetAdapter : IDisposable
             Targetable.GetValue(actor) is true && IsDead.GetValue(actor) is false &&
             IsDestroyed.GetValue(actor) is false && IsAlly.GetValue(actor) is false;
 
-        internal IEnumerable<ulong> PotentialTargetIds(object hints, bool alternativesOnly)
+        internal IEnumerable<ulong> PotentialTargetIds(object hints, bool alternativesOnly) =>
+            PotentialEnemies(hints, alternativesOnly).Select(enemy => enemy.Id);
+
+        internal IEnumerable<(ulong Id, object Actor)> PotentialEnemies(object hints, bool alternativesOnly)
         {
             if (PotentialTargets is not { } binding || binding.List.GetValue(hints) is not IEnumerable candidates)
                 yield break;
@@ -637,7 +662,7 @@ internal sealed class BossRotationTargetAdapter : IDisposable
                     binding.Actor.GetValue(candidate) is not { } actor || !IsValidEnemy(actor) ||
                     InstanceId.GetValue(actor) is not ulong id || id is 0 or GameDefaultTarget)
                     continue;
-                yield return id;
+                yield return (id, actor);
             }
         }
     }

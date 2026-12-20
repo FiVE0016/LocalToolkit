@@ -85,7 +85,8 @@ internal sealed partial class WrathTankTargetAdapter
         var count = 0;
         foreach (var candidate in candidates)
         {
-            if (count == pair.Length || Enemy(candidate) == null || (tank && !ClearlyTanking(candidate, player, ui)))
+            if (count == pair.Length || Enemy(candidate) == null || SkipFloor(candidate) ||
+                (tank && !ClearlyTanking(candidate, player, ui)))
             {
                 ResetTwoEnemySelection();
                 return;
@@ -120,7 +121,8 @@ internal sealed partial class WrathTankTargetAdapter
             return twoEnemyObservedMode == TwoEnemyMode &&
                 Environment.TickCount64 - twoEnemyObservedAt <= TwoEnemyObservationTimeout &&
                 CanObserveTwoEnemies() && client.TerritoryType == twoEnemyTerritory &&
-                objects.LocalPlayer is { IsDead: false } player && player.GameObjectId == twoEnemyPlayer;
+                objects.LocalPlayer is { IsDead: false } player && player.GameObjectId == twoEnemyPlayer &&
+                !SkipFloor(objects.SearchById(twoEnemyPrimary)) && !SkipFloor(objects.SearchById(twoEnemySecondary));
         }
         catch (Exception error) { Warn(error); return false; }
     }
@@ -186,6 +188,7 @@ internal sealed partial class WrathTankTargetAdapter
 
     private static bool KeepWrathTwoEnemyAttack(uint actionId, ulong requested, ref ulong resolved)
     {
+        if (LocalToolkit.PartySupport.KeepAllianceTarget(actionId, requested, ref resolved)) return false;
         if (twoEnemyAttack is not { } attack || attack.Action != actionId ||
             attack.Target != requested || attack.Other != resolved)
             return true;

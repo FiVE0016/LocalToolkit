@@ -52,7 +52,7 @@ internal static partial class MaintenancePanel
             }
         }
 
-        ToolboxUi.Section("职业雷达射程");
+        ToolboxUi.Section("职业雷达射程与自动循环");
         var offset = radarOffsetDraft ?? prefs.Current.PvpRadarRangeOffset;
         ImGui.SetNextItemWidth(width);
         ImGui.SliderInt("统一增减", ref offset, PvpRadarRange.OffsetMin, PvpRadarRange.OffsetMax,
@@ -64,7 +64,7 @@ internal static partial class MaintenancePanel
         ToolboxHelp.SameLineIfFits(ImGui.CalcTextSize("统一归零").X + 2 * ImGui.GetStyle().FramePadding.X);
         if (ImGui.Button("统一归零") && prefs.Current.PvpRadarRangeOffset != 0)
             Save(static next => next.PvpRadarRangeOffset = 0);
-        ImGui.TextWrapped("统一增减以各职业基础射程为准，结果限于 1～100 米。开启独立设置后，该职业不再跟随。");
+        ImGui.TextWrapped("雷达内圈按基础攻击调整，范围为 1～100 米。自动循环按每个技能各自的射程加减相同米数。开启独立设置后，该职业不再跟随统一增减。");
 
         var follow = $"跟随当前职业 · {PvpJobName(current)}";
         ImGui.SetNextItemWidth(MathF.Min(width, 16 * ImGui.GetFontSize()));
@@ -120,6 +120,11 @@ internal static partial class MaintenancePanel
             }
             finally { ImGui.EndDisabled(); }
             ImGui.TextWrapped($"{PvpJobName(job)}  ·  基础 {normal} 米  ·  {(independent ? "独立" : "跟随统一")} {value} 米");
+            var shift = prefs.Current.RotationOffsetFor(job, basic);
+            var summary = $"自动循环已保存 {shift:+0;-0;0} 米";
+            if (job == PvpMachinistPolicy.Job)
+                summary += $"  ·  霰弹枪 {PvpRadarRange.Search(12, shift)} 米  ·  蓄力冲击 {PvpRadarRange.Search(normal, shift)} 米  ·  魔弹射手 {PvpRadarRange.Search(50, shift)} 米";
+            ImGui.TextWrapped(summary);
             if (ImGui.Button("恢复本职业默认射程")) Save(next => next.RestoreRadarRange(job, basic));
         }
         finally { ImGui.PopID(); }
@@ -133,6 +138,6 @@ internal static partial class MaintenancePanel
             if (ImGui.Button("取消##RadarReset")) radarConfirmReset = false;
         }
         if (radarRangeError != null) ImGui.TextWrapped(radarRangeError);
-        ImGui.TextWrapped("只调整雷达内圈和提示音距离。实战跟随当前职业，技能实际射程不变。");
+        ImGui.TextWrapped("保存后下一轮生效。增加搜索距离可以提前发现目标，出手仍须通过游戏的射程和视线检查。地面落点、范围半径和手动按键遵循游戏规则。");
     }
 }

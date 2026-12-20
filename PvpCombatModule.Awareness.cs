@@ -78,10 +78,11 @@ internal sealed unsafe partial class PvpCombatModule
         try
         {
             var cfg = Preferences.Current;
-            if (!RotationEnabled || disposed || completed || !client.IsLoggedIn || !client.IsPvPExcludingDen ||
-                client.TerritoryType is 0 or PvpTargetPolicy.Den || !daily.Ready || daily.Maintenance ||
+            if (!RotationEnabled || disposed || completed || !client.IsLoggedIn || !InPvpFight ||
+                !daily.Ready || daily.Maintenance ||
                 !(cfg.PvpEnemyWatch || cfg.PvpRadar || cfg.PvpPredictGuard || cfg.PvpRetreat || cfg.PvpSmartBurst ||
-                  cfg.PvpSmartFocus || cfg.PvpSmartLimit || cfg.PvpExecute) ||
+                  cfg.PvpSmartFocus || cfg.PvpSmartLimit || cfg.PvpExecute || cfg.PvpAvoidGuarded ||
+                  cfg.PvpBurstAfterGuard || cfg.PvpManualGuard) ||
                 condition[ConditionFlag.BetweenAreas] || condition[ConditionFlag.BetweenAreas51] ||
                 condition[ConditionFlag.WatchingCutscene] || condition[ConditionFlag.WatchingCutscene78] ||
                 condition[ConditionFlag.OccupiedInCutSceneEvent] ||
@@ -94,7 +95,8 @@ internal sealed unsafe partial class PvpCombatModule
             }
             if (tacticalSelf != 0 && (tacticalSelf != player.EntityId || tacticalZone != client.TerritoryType))
                 ResetAwareness();
-            var sound = cfg.PvpTacticalHud && cfg.PvpRadar && cfg.PvpRadarSound;
+            var enabledCues = cfg.RadarCues;
+            var sound = enabledCues != RadarCue.None;
             if (!sound) radarAlert.Reset();
             if (now < nextTacticalScan) return;
             nextTacticalScan = now + 100;
@@ -102,31 +104,41 @@ internal sealed unsafe partial class PvpCombatModule
             tacticalSelf = player.EntityId;
             Awareness.Begin(now, player.Rotation);
             var origin = player.Position;
+            var frontline = cfg.PvpRadar && cfg.PvpTacticalHud &&
+                data.GetExcelSheet<Lumina.Excel.Sheets.TerritoryType>().GetRowOrDefault(tacticalZone)
+                    is { IsPvpZone: true, TerritoryIntendedUse.RowId: 18 };
             var sheet = data.GetExcelSheet<Skill>();
-            var attack = sound ? PvpTargetPolicy.BasicAttack(player.ClassJob.RowId) : 0;
+            var job = player.ClassJob.RowId;
+            var attack = sound && cfg.PvpRadarSoundVisibleOnly ? PvpTargetPolicy.BasicAttack(job) : 0;
             Skill? basic = attack != 0 && ActionManager.MemberFunctionPointers.CanUseActionOnTarget != null &&
                 ActionManager.MemberFunctionPointers.GetActionInRangeOrLoS != null &&
                 sheet.GetRowOrDefault(attack) is { IsPvP: true, CanTargetHostile: true, Range: > 0 } basicRow &&
                 basicRow.ClassJob.RowId == player.ClassJob.RowId ? basicRow : null;
-            var radarRange = basic is { } opener ? cfg.RadarRangeFor(player.ClassJob.RowId, opener.Range) : 0;
+            var radarRange = sound ? cfg.RadarRangeFor(job, RadarBasicRange(job)) : 0;
             Span<uint> inRange = stackalloc uint[128];
             var inRangeCount = 0;
             Span<uint> statusBuffer = stackalloc uint[64];
             foreach (var obj in objects.CharacterManagerObjects)
             {
                 if (obj is not IPlayerCharacter { IsDead: false, CurrentHp: > 0, MaxHp: > 0,
-                        EntityId: not (0 or 0xE0000000), Address: not 0 } other || other.EntityId == tacticalSelf) continue;
+                        EntityId: not (0 or 0xE0000000), Address: not 0 } other || other.EntityId == tacticalSelf ||
+                    !IsDuelOpponent(other.EntityId)) continue;
                 var delta = other.Position - origin;
-                if (!(delta.X * delta.X + delta.Z * delta.Z <= PvpAwareness.Radius * PvpAwareness.Radius)) continue;
-                var enemy = ActionManager.ClassifyTarget((Character*)other.Address) == ActionManager.TargetCategory.Enemy;
-                if (enemy && basic is { } skill && inRangeCount < inRange.Length && InRadarReach(player, other, skill, radarRange))
-                    inRange[inRangeCount++] = other.EntityId;
+                var distanceSquared = delta.X * delta.X + delta.Z * delta.Z;
+                if (!(distanceSquared <= PvpAwareness.Radius * PvpAwareness.Radius)) continue;
+                var character = (Character*)other.Address;
+                var enemy = InDuel || ActionManager.ClassifyTarget(character) == ActionManager.TargetCategory.Enemy;
                 var effects = statusBuffer[..(enemy ? CopyStatuses(other, statusBuffer) : 0)];
                 var guarding = effects.Contains(3054u) || effects.Contains(3673u);
+                if (enemy && statsOwner != 0) guardWatch.Observe(other.EntityId, other.ClassJob.RowId, now, guarding);
                 var protectedTarget = PvpMitigation.IsInvulnerable(effects) || effects.Contains(3119u) ||
                     effects.Contains(3248u) || !other.IsTargetable;
-                Awareness.Add(other.EntityId, other.ClassJob.RowId, delta.X, delta.Z, Health(other), enemy,
-                    other.TargetObjectId == player.GameObjectId, guarding, protectedTarget);
+                var added = Awareness.Add(other.EntityId, other.ClassJob.RowId, delta.X, delta.Z, Health(other), enemy,
+                    other.TargetObjectId == player.GameObjectId, guarding, protectedTarget,
+                    PvpRadarColors.TeamFor(frontline, character->Battalion));
+                if (added && sound && enemy && distanceSquared <= radarRange * radarRange && inRangeCount < inRange.Length &&
+                    (!cfg.PvpRadarSoundVisibleOnly || basic is { } skill && InRadarReach(player, other, skill, radarRange)))
+                    inRange[inRangeCount++] = other.EntityId;
             }
             Span<TacticalEffect> pending = stackalloc TacticalEffect[TacticalCapacity];
             var count = 0;
@@ -143,7 +155,13 @@ internal sealed unsafe partial class PvpCombatModule
                 Awareness.Hit(stamp, effect.Source, effect.Target, tacticalSelf, single);
             }
             Awareness.Complete(Health(player));
-            if (radarAlert.Observe(now, basic?.RowId ?? 0, inRange[..inRangeCount])) TryRadarSound();
+            if (sound)
+            {
+                var cues = radarAlert.Observe(now, job, inRange[..inRangeCount], enabledCues, cfg.PvpRadarIndependentSounds);
+                if ((cues & RadarCue.Stay) != 0) TryRadarSound(cfg.PvpRadarStaySoundId);
+                if ((cues & RadarCue.Enter) != 0) TryRadarSound(cfg.PvpRadarSoundId);
+                if ((cues & RadarCue.Exit) != 0) TryRadarSound(cfg.PvpRadarExitSoundId);
+            }
         }
         catch (Exception ex)
         {

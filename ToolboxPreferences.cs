@@ -16,6 +16,19 @@ public sealed class Configuration : IPluginConfiguration
     public bool BossFollowSelfOnLogin { get; set; }
     public bool ManualTargetPriority { get; set; }
     public bool PartySupportPriority { get; set; }
+    public bool ReserveRaiseSwiftcast { get; set; }
+    public bool? ManageRaiseSwiftcast { get; set; }
+    public Dictionary<string, RaiseSetting> RaiseSettings { get; set; } = new(StringComparer.Ordinal);
+    public bool AllianceHealing { get; set; }
+    public bool AllianceCleanse { get; set; } = true;
+    public bool AllianceRaise { get; set; } = true;
+    public bool AllianceExtraHeals { get; set; } = true;
+    public bool AllianceHealToFull { get; set; } = true;
+    public int AllianceHealingThreshold
+    {
+        get;
+        set => field = Math.Clamp(value, 1, 100);
+    } = 50;
     public bool ManualTargetSingleTargetOnly { get; set; }
     public bool UnlockOnTargetDeath { get; set; }
     public bool PauseAutomationWhenSheathed { get; set; } = true;
@@ -34,6 +47,8 @@ public sealed class Configuration : IPluginConfiguration
     public bool PvpStartEnabled { get; set; }
     public bool PvpExecute { get; set; }
     public bool PvpAvoidGuarded { get; set; } = true;
+    public bool PvpManualGuard { get; set; }
+    public bool PvpBurstAfterGuard { get; set; } = true;
     public bool PvpPredictGuard { get; set; }
     public bool PvpFastCadence { get; set; }
     public bool PvpSmartFocus { get; set; }
@@ -42,6 +57,16 @@ public sealed class Configuration : IPluginConfiguration
     public bool PvpEnemyWatch { get; set; }
     public bool PvpRetreat { get; set; }
     public bool PvpRadar { get; set; }
+    public RadarStyle PvpRadarStyle
+    {
+        get;
+        set => field = value is RadarStyle.Side or RadarStyle.Compact ? value : RadarStyle.Classic;
+    }
+    public PvpRadarColors PvpRadarColors
+    {
+        get;
+        set => field = value ?? new();
+    } = new();
     public int PvpRadarSize { get; set; } = 100;
     public bool PvpRadarLocked { get; set; } = true;
     public float PvpRadarX { get; set; } = 100;
@@ -63,6 +88,9 @@ public sealed class Configuration : IPluginConfiguration
         ? PvpRadarRanges[job]
         : PvpRadarRange.Unified(job, basicRange, PvpRadarRangeOffset);
 
+    internal int RotationOffsetFor(uint job, int basicRange = 0) =>
+        PvpRadarRange.ActionOffset(job, basicRange, PvpRadarRangeOffset, HasRadarRange(job) ? PvpRadarRanges[job] : 0);
+
     internal void SetRadarRange(uint job, int meters, int basicRange = 0)
     {
         if (!PvpRadarRange.Jobs.Contains(job)) return;
@@ -83,12 +111,31 @@ public sealed class Configuration : IPluginConfiguration
         PvpRadarRanges = [];
     }
     public bool PvpRadarSound { get; set; }
+    public bool PvpRadarEnterSound { get; set; } = true;
+    public bool PvpRadarExitSound { get; set; } = true;
+    public bool PvpRadarStaySound { get; set; } = true;
+    public bool PvpRadarIndependentSounds { get; set; }
+    public bool PvpRadarSoundVisibleOnly { get; set; }
+    internal RadarCue RadarCues => !PvpRadarSound || !PvpRadar || !PvpTacticalHud ? RadarCue.None :
+        (PvpRadarEnterSound ? RadarCue.Enter : RadarCue.None) |
+        (PvpRadarExitSound ? RadarCue.Exit : RadarCue.None) |
+        (PvpRadarStaySound ? RadarCue.Stay : RadarCue.None);
     internal const int RadarSoundCount = 16;
     public int PvpRadarSoundId
     {
         get;
         set => field = value is >= 1 and <= RadarSoundCount ? value : 1;
     } = 1;
+    public int PvpRadarExitSoundId
+    {
+        get;
+        set => field = value is >= 1 and <= RadarSoundCount ? value : 2;
+    } = 2;
+    public int PvpRadarStaySoundId
+    {
+        get;
+        set => field = value is >= 1 and <= RadarSoundCount ? value : 3;
+    } = 3;
     public bool PvpTacticalHud { get; set; }
     public bool PvpTargeting { get; set; }
     public bool PvpPreferSelected { get; set; }
@@ -128,7 +175,9 @@ public sealed class Configuration : IPluginConfiguration
 
     public bool WrathTankMovementTargeting { get; set; }
     public TwoEnemySingleTargetMode WrathTwoEnemySingleTarget { get; set; }
+    public bool PveAutoAttack { get; set; }
     public bool SkipInvincibleTargets { get; set; } = true;
+    public bool SkipHpFloorTargets { get; set; } = true;
     public bool ApproachBlockedTarget { get; set; }
     public bool MarketHover { get; set; }
     public bool MarketSplitQuality { get; set; } = true;
@@ -147,6 +196,21 @@ public sealed class Configuration : IPluginConfiguration
     public bool DailyMaintenance { get; set; }
     public HashSet<string> DisabledTranslations { get; set; } = new(StringComparer.Ordinal);
     public bool ReserveTankInvulnerability { get; set; }
+    public bool TankHealTiming { get; set; }
+    public int HolmgangHealTenths { get; set; } = 25;
+    public int LivingDeadHealTenths { get; set; }
+    public int WalkingDeadHealTenths { get; set; } = 40;
+    public int RebirthHealTenths { get; set; } = 25;
+    public int SuperbolideHealTenths { get; set; } = 25;
+    public bool WalkingDeadRescue { get; set; } = true;
+    public bool LethalInvulnerability { get; set; }
+    public bool UnknownTankbusterFallback { get; set; }
+    internal const int DefaultTankbusterThreshold = 35;
+    public int UnknownTankbusterThreshold
+    {
+        get;
+        set => field = Math.Clamp(value, 1, 100);
+    } = DefaultTankbusterThreshold;
     public bool AutoTankStanceOnDutyEntry { get; set; }
     public bool AutoSprint { get; set; }
     public bool AutoSprintOnlyWhenSheathed { get; set; }
@@ -157,6 +221,7 @@ public sealed class Configuration : IPluginConfiguration
         copy.FavoriteTools = new(FavoriteTools ?? [], StringComparer.Ordinal);
         copy.CliffDashDirections = new(CliffDashDirections ?? []);
         copy.PvpRadarRanges = new(PvpRadarRanges ?? []);
+        copy.RaiseSettings = new(RaiseSettings ?? [], StringComparer.Ordinal);
         copy.DisabledTranslations = new(DisabledTranslations ?? [], StringComparer.Ordinal);
         return copy;
     }
@@ -174,6 +239,8 @@ internal sealed class ToolboxPreferences(Configuration? initial, Action<Configur
         lock (sync)
         {
             var next = current.Copy();
+            if (next.FavoriteTools.Remove("自动复活时保留即刻咏唱"))
+                next.FavoriteTools.Add("复活统一管理");
             next.Version = Math.Max(next.Version, Configuration.CurrentVersion);
             change(next);
             save(next);

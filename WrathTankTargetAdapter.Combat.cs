@@ -44,7 +44,7 @@ internal sealed partial class WrathTankTargetAdapter
 
     internal bool IsInvincible(IBattleChara enemy)
     {
-        try { return wrath?.Invincible(enemy) == true; }
+        try { return SkipFloor(enemy) || wrath?.Invincible(enemy) == true; }
         catch (Exception error) { Warn(error); return false; }
     }
 
@@ -77,6 +77,7 @@ internal sealed partial class WrathTankTargetAdapter
                 adapter.ReportInvinciblePause(ref adapter.wrathPausedForInvincibility, "WrathCombo", null);
                 return support.TryBuff();
             }
+            if (adapter.TryProvokeFloor()) return true;
             if (!adapter.InvincibleEnabled || adapter.wrath is not { } binding)
                 return false;
             if (!adapter.MayAssistCombat())
@@ -89,7 +90,7 @@ internal sealed partial class WrathTankTargetAdapter
             if (locked != 0 || adapter.IsWrathManual(mode))
             {
                 adapter.nextInvincibleCheck = 0;
-                var pause = Enemy(adapter.objects.SearchById(locked)) is { } enemy && binding.Invincible(enemy);
+                var pause = Enemy(adapter.objects.SearchById(locked)) is { } enemy && !adapter.SkipFloor(enemy) && binding.Invincible(enemy);
                 return adapter.ReportInvinciblePause(ref adapter.wrathPausedForInvincibility, "WrathCombo",
                     pause ? "手动目标无敌" : null);
             }
@@ -116,9 +117,9 @@ internal sealed partial class WrathTankTargetAdapter
                 return ReportInvinciblePause(ref bossPausedForInvincibility, "BossMod", null);
             string? reason;
             if (locked != 0)
-                reason = Enemy(objects.SearchById(locked)) is { } enemy && binding.Invincible(enemy) ? "手动目标无敌" : null;
+                reason = Enemy(objects.SearchById(locked)) is { } enemy && !SkipFloor(enemy) && binding.Invincible(enemy) ? "手动目标无敌" : null;
             else
-                reason = AllInvincible(candidates.Select(id => Enemy(objects.SearchById(id))).OfType<IBattleChara>(),
+                reason = AllInvincible(candidates.Select(id => Enemy(objects.SearchById(id))).OfType<IBattleChara>().Where(e => !SkipFloor(e)),
                     binding.Invincible) ? "所有候选敌人无敌" : null;
             return ReportInvinciblePause(ref bossPausedForInvincibility, "BossMod", reason);
         }
@@ -156,6 +157,9 @@ internal sealed partial class WrathTankTargetAdapter
         var adapter = Volatile.Read(ref active);
         try
         {
+            if (adapter != null && IsDpsMode(mode) && adapter.SkipFloor(current))
+                current = adapter.wrath?.Candidates().FirstOrDefault(e =>
+                    (e.StatusFlags & StatusFlags.InCombat) != 0 && !adapter.SkipFloor(e));
             if (adapter != null && adapter.TryChooseTwoEnemyTarget(mode, button, current, false, out var preferred))
                 return preferred;
             if (current != null)
@@ -198,7 +202,7 @@ internal sealed partial class WrathTankTargetAdapter
             return null;
 
         return ReadTankCandidates(binding.Candidates, includeInvulnerable: false, includeBlockedSight: true)
-            .Where(enemy => Enemy(enemy) != null && CanTryApproach(button, player, enemy))
+            .Where(enemy => Enemy(enemy) != null && !SkipFloor(enemy) && CanTryApproach(button, player, enemy))
             .MinBy(enemy => binding.Distance(enemy, player));
     }
 
@@ -213,7 +217,7 @@ internal sealed partial class WrathTankTargetAdapter
         var locked = WrathLock(mode);
         var keepTarget = locked != 0 || IsWrathManual(mode) || explicitTarget;
         var enemy = Enemy(locked != 0 ? objects.SearchById(locked) : current);
-        if (enemy == null)
+        if (enemy == null || SkipFloor(enemy))
             return false;
 
         var invincible = binding.Invincible(enemy);
@@ -233,10 +237,12 @@ internal sealed partial class WrathTankTargetAdapter
     {
         try
         {
-            if (!MayAssistCombat() || !HostileAction(actionId) ||
-                objects.LocalPlayer is not { IsDead: false, Address: not 0 } player)
+            if (!MayAssistCombat() || objects.LocalPlayer is not { IsDead: false, Address: not 0 } player)
                 return true;
             var target = requested is 0 or GameDefaultActionTarget ? targets?.Target : objects.SearchById(requested);
+            if (provoking != 0) return actionId == Provoke && requested == provoking;
+            if (SkipFloor(target) && IsEnemyAction(actionId)) return false;
+            if (!HostileAction(actionId)) return true;
             if (Enemy(target) is not { } enemy)
                 return true;
             if (InvincibleEnabled && IsInvincible(enemy))
@@ -259,9 +265,20 @@ internal sealed partial class WrathTankTargetAdapter
     {
         try
         {
+            if (disposed || !framework.IsInFrameworkUpdateThread || !IsPvE()) return requested;
+            var target = requested is 0 or GameDefaultActionTarget ? targets?.Target : objects.SearchById(requested);
+            var floorTarget = SkipFloor(target) && IsEnemyAction(actionId);
+            if (FloorEnabled && wrath is { } areaBinding &&
+                FloorInvalidatesArea(areaBinding, actionId, null, 1, selfOnly: true)) return NoActionTarget;
             if (!MayAssistCombat() || wrath is not { } binding || !HostileAction(actionId) ||
-                objects.LocalPlayer is not { IsDead: false, Address: not 0 } player ||
-                Enemy(objects.SearchById(requested)) is not { } enemy)
+                objects.LocalPlayer is not { IsDead: false, Address: not 0 } player)
+                return floorTarget ? NoActionTarget : requested;
+            if (floorTarget)
+            {
+                var alternative = FindReachable(candidates, id => Enemy(objects.SearchById(id)), player, binding, actionId, 0);
+                return alternative?.GameObjectId ?? NoActionTarget;
+            }
+            if (Enemy(target) is not { } enemy)
                 return requested;
 
             var invincible = binding.Invincible(enemy);
@@ -296,7 +313,7 @@ internal sealed partial class WrathTankTargetAdapter
         return status == OutOfSight || (status is 565 or 566 && IsSightBlocked(enemy));
     }
 
-    private static unsafe IBattleChara? FindReachable<T>(IEnumerable<T> candidates, Func<T, IBattleChara?> getEnemy,
+    private unsafe IBattleChara? FindReachable<T>(IEnumerable<T> candidates, Func<T, IBattleChara?> getEnemy,
         IGameObject player, WrathSelection binding, uint actionId, int minimumAreaTargets)
     {
         var range = ActionManager.GetActionRange(actionId);
@@ -304,11 +321,12 @@ internal sealed partial class WrathTankTargetAdapter
         IBattleChara? best = null;
         foreach (var item in candidates)
         {
-            if (Enemy(getEnemy(item)) is not { } enemy || binding.Invincible(enemy) || !binding.HasLineOfSight(enemy))
+            if (Enemy(getEnemy(item)) is not { } enemy || SkipFloor(enemy) || binding.Invincible(enemy) || !binding.HasLineOfSight(enemy))
                 continue;
             var distance = binding.Distance(enemy, player);
             if (distance < bestDistance && CanReach(actionId, range, distance, (GameObject*)player.Address, (GameObject*)enemy.Address) &&
-                (minimumAreaTargets == 0 || binding.AreaCount(actionId, enemy, true) >= minimumAreaTargets))
+                (minimumAreaTargets == 0 || binding.AreaCount(actionId, enemy, true) >= minimumAreaTargets &&
+                    !FloorInvalidatesArea(binding, actionId, enemy, minimumAreaTargets)))
                 (best, bestDistance) = (enemy, distance);
         }
         return best;

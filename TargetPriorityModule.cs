@@ -33,6 +33,7 @@ internal sealed class TargetPriorityModule : IDisposable
     private readonly Func<bool> castCoordinationEnabled;
     private readonly Func<bool>? combatAssistanceEnabled;
     private readonly ManualTargetState state = new();
+    private readonly PveAutoAttack autoAttack;
     private readonly TargetPriorityAdapters adapters;
     private readonly PartySupport partySupport;
     private readonly BossTargetPriorityAdapter bossTarget;
@@ -66,7 +67,7 @@ internal sealed class TargetPriorityModule : IDisposable
         Func<WrathIpcAvailability> wrathIpcAvailability,
         Func<bool>? combatAssistanceEnabled = null, Func<ulong, IEnumerable<ulong>, bool>? pauseForInvincibility = null,
         Func<uint, ulong, IEnumerable<ulong>, ulong>? routeAutomaticAttack = null,
-        Func<uint, ulong, bool>? allowFinalWrathAttack = null)
+        Func<uint, ulong, bool>? allowFinalWrathAttack = null, Func<ulong, bool>? excludeEnemy = null)
     {
         this.daily = daily;
         this.preferences = preferences;
@@ -91,8 +92,10 @@ internal sealed class TargetPriorityModule : IDisposable
             combatAssistanceEnabled, pauseForInvincibility, routeAutomaticAttack,
             reserveTankInvulnerability: () => gameReady && framework.IsInFrameworkUpdateThread && ReserveTankInvulnerability);
         bossRotation.PartySupport = partySupport;
+        bossRotation.ExcludeEnemy = excludeEnemy;
         log.Information("[队友支援] 手动目标优先 {Manual}，队友支援 {Support}。", enabled, PartySupportPriority);
-        wrathAction = new WrathActionTargetAdapter(pi, log, allowFinalWrathAttack);
+        autoAttack = new(preferences, framework, client, condition, objects, targets, data, log, WriteTarget, automationPaused);
+        wrathAction = new WrathActionTargetAdapter(pi, log, allowFinalWrathAttack) { RotationRequested = autoAttack.Requested };
         dutyActions = new AutoDutyTargetPriorityAdapter(pi, log, client, objects, Capturing, TryUseRequiredRouteAction);
         actionGuardReady = pi.GetIpcSubscriber<bool>("MovementCastCoordinator.ManualTargetGuard.RoutingReady");
         lifestreamBusy = pi.GetIpcSubscriber<bool>("Lifestream.IsBusy");
@@ -102,9 +105,10 @@ internal sealed class TargetPriorityModule : IDisposable
 
         try
         {
-            input = new ManualTargetInput(lifecycle, scanner, interop, framework, log, Capturing, AllowChange, ApplyManualInput,
+            input = new ManualTargetInput(lifecycle, scanner, interop, framework, log, WatchTargetInput, AllowChange, ApplyManualInput,
                 automationPaused, IsBorrowerActive, ApplyBorrowedTarget, () => state.Borrowed == null, pi);
             log.Information("手动目标优先的目标输入接口已就绪。");
+            log.Information("[PvE 自动普攻] 开关 {Enabled}，原生普攻与距离接口就绪 {Ready}。", autoAttack.Enabled, PveAutoAttack.NativeReady);
         }
         catch (Exception error)
         {
@@ -137,6 +141,10 @@ internal sealed class TargetPriorityModule : IDisposable
     }
 
     internal ToolboxPreferences Preferences => preferences;
+    internal string AutoAttackStatus => autoAttack.Status;
+    internal PveAttackReceipts AttackReceipts => autoAttack.Receipts;
+    internal WrathTankTargetAdapter? AttackFilter { set => autoAttack.Combat = value; }
+    internal bool TemporaryAttackTarget(ulong id) => autoAttack.Owns(id);
     internal string? PvpBossStatus => bossTarget.PvpStatus;
     internal string? LoginFollowStatus => loginFollow.Status;
     internal bool Enabled => enabled;
@@ -146,6 +154,7 @@ internal sealed class TargetPriorityModule : IDisposable
     internal bool TankInvulnerabilityBossReady => bossRotation.TankInvulnerabilityReady;
     internal MeleePositionalModule? Positionals { set => bossRotation.Positionals = value; }
     internal AoePositionModule? AreaPosition { set => bossRotation.AreaPosition = value; }
+    internal LethalTankGuard? Emergency { set => bossRotation.Emergency = value; }
     internal bool TracksManualTargets => Capturing() && input?.Ready == true;
     internal string Status => status;
     internal bool HasBorrowedTarget() => state.Borrowed is { } borrowed && IsBorrowerActive(borrowed.Owner);
@@ -228,6 +237,7 @@ internal sealed class TargetPriorityModule : IDisposable
 
     internal void ReleaseCurrent() => OnFramework(() =>
     {
+        autoAttack.Manual(0);
         bossRotation.Positionals?.ManualClear(state.Visible);
         ClearLock(clearGameTarget: true);
     });
@@ -236,7 +246,9 @@ internal sealed class TargetPriorityModule : IDisposable
 
     private bool Capturing() => enabled && gameReady && !disposed && (RoutingReady && input?.Ready == true || state.Locked != 0);
 
-    private bool AllowChange(ulong requested, bool manual) => permittedTargetWrite == requested || state.AllowsChange(requested, manual,
+    private bool WatchTargetInput() => Capturing() || (!disposed && gameReady && autoAttack.Enabled);
+
+    private bool AllowChange(ulong requested, bool manual) => permittedTargetWrite == requested || !Capturing() || state.AllowsChange(requested, manual,
         requested == 0 && state.Visible != 0 && Available(objects.SearchById(state.Visible)));
 
     private bool IsBorrowerActive(TargetBorrower owner)
@@ -271,6 +283,8 @@ internal sealed class TargetPriorityModule : IDisposable
 
     private void ApplyManualInput(ulong id)
     {
+        autoAttack.Manual(id);
+        if (!Capturing()) return;
         if (id == 0)
         {
             bossRotation.Positionals?.ManualClear(state.Visible);
@@ -283,6 +297,7 @@ internal sealed class TargetPriorityModule : IDisposable
 
     private void SetLock(ulong id)
     {
+        if (autoAttack.Owns(id)) autoAttack.Manual(id);
         bossRotation.Positionals?.ManualSelect(id);
         if (id == 0 || (!RoutingReady && state.Locked == 0) || (state.Locked == id && state.Borrowed == null))
             return;
@@ -317,7 +332,11 @@ internal sealed class TargetPriorityModule : IDisposable
             bossTarget.UpdatePvp(ready && pvp && config.PauseBossTargetInPvp);
             loginFollow.Update(config.BossFollowSelfOnLogin, loggedIn, ready && !pvp && client.TerritoryType != 0 &&
                 !condition[ConditionFlag.BetweenAreas] && !condition[ConditionFlag.BetweenAreas51]);
-            if (!ready) return;
+            if (!ready)
+            {
+                autoAttack.Update(false, 0, false, false);
+                return;
+            }
 
             var player = objects.LocalPlayer;
             gameReady = loggedIn && !pvp && player is { IsDead: false } &&
@@ -328,11 +347,26 @@ internal sealed class TargetPriorityModule : IDisposable
                 ClearLock(clearGameTarget: false);
             territory = client.TerritoryType;
             character = playerId;
+            autoAttack.Update(gameReady, state.Locked, state.Borrowed != null, input?.Ready == true);
+
+            // Release only the matching hostile. Do not clear a new target, an ally or a quest interaction.
+            if (gameReady && condition[ConditionFlag.InCombat] && state.Borrowed == null &&
+                bossRotation.ExcludeEnemy is { } exclude)
+            {
+                var idToCheck = state.Locked != 0 ? state.Locked : targets.Target?.GameObjectId ?? 0;
+                if (idToCheck != 0 && objects.SearchById(idToCheck) is { IsDead: false } &&
+                    exclude(idToCheck) && !automationPaused())
+                {
+                    if (state.Locked != 0) ClearLock(clearGameTarget: true);
+                    else if (targets.Target?.GameObjectId == idToCheck) WriteTarget(null);
+                }
+            }
 
             if (!enabled)
             {
                 if (gameReady && (ReserveTankInvulnerability || castCoordinationEnabled() || combatAssistanceEnabled?.Invoke() == true ||
-                    bossRotation.Positionals?.Enabled == true || bossRotation.AreaPosition?.Enabled == true))
+                    bossRotation.Positionals?.Enabled == true || bossRotation.AreaPosition?.Enabled == true ||
+                    bossRotation.Emergency?.WatchBoss == true))
                     bossRotation.Refresh();
                 RefreshWrathAction(manualRoute: false);
                 status = "手动目标优先已关闭。";
@@ -405,10 +439,14 @@ internal sealed class TargetPriorityModule : IDisposable
             var actionTargetId = EffectiveActionTarget();
             var supporting = partySupport.Active(actionTargetId);
             var focusHeal = supporting && partySupport.CanFocusHeal(actionTargetId);
-            var wrathProblem = guardReady ? adapters.Apply(supporting && !focusHeal ? 0 : actionTargetId, focusHeal) : null;
+            var allianceEnemy = guardReady && partySupport.IsAllianceEnemyLock(actionTargetId);
+            var wrathProblem = guardReady
+                ? adapters.Apply(supporting && !focusHeal ? 0 : actionTargetId, focusHeal, allianceEnemy)
+                : null;
             if (!guardReady) adapters.Release();
             var label = selected?.Name.ToString();
             var stateText = state.Borrowed is { } temporary ? $"{BorrowerName(temporary.Owner)} 正在使用任务或传送目标。"
+                : id == 0 && autoAttack.Owns(targets.Target?.GameObjectId ?? 0) ? "普攻暂选敌人。手动选择即可接管。"
                 : id == 0 ? "空目标自动循环。手动选择即可接管。"
                 : supporting ? $"队友支援 · {label}。攻击自动选敌。"
                 : Available(selected) ? $"锁定中 · {label}。"
@@ -424,6 +462,7 @@ internal sealed class TargetPriorityModule : IDisposable
     {
         nextRestore = now + 100;
         var current = targets.Target;
+        if (id == 0 && autoAttack.Owns(current?.GameObjectId ?? 0)) return;
         if ((current?.GameObjectId ?? 0) == id)
             return;
         if (Available(selected))
@@ -442,7 +481,7 @@ internal sealed class TargetPriorityModule : IDisposable
 
     private string? RefreshWrathAction(bool manualRoute)
     {
-        if (gameReady && (manualRoute || combatAssistanceEnabled?.Invoke() == true))
+        if (gameReady && (manualRoute || combatAssistanceEnabled?.Invoke() == true || autoAttack.Enabled))
             return wrathAction.Hold(manualRoute);
         wrathAction.Release();
         return null;
@@ -572,6 +611,7 @@ internal sealed class TargetPriorityModule : IDisposable
     public void Dispose()
     {
         disposed = true;
+        autoAttack.Stop();
         state.Release();
         framework.Update -= Update;
         if (registered)
